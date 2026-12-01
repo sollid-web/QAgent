@@ -15,3 +15,7 @@ contracts/cache/
 contracts/broadcast/
 
 .DS_Store
+
+# wrangler local secrets
+.dev.vars
+.wrangler/

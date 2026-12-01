@@ -324,3 +324,7 @@ table.data td.num { text-align: right; font-variant-numeric: tabular-nums; white
 video.scan { width: 100%; max-width: 420px; border-radius: var(--radius-sm); background: #000; display: block; margin: 0 auto; }
 .offline-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--warn-chip); color: var(--warn); }
 .online-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--good-chip); color: var(--good); }
+@media (max-width: 640px) {
+  .gh-link { display: none; }
+  .nav a { padding: 6px 10px; }
+}

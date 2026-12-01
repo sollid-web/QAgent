@@ -310,7 +310,7 @@ function Invoices() {
                   {i.payee_name}
                   <div className="faint mono">{short(i.payee_address)}</div>
                 </td>
-                <td className="num">{i.amountFormatted}</td>
+                <td className="num">{Number(i.amountFormatted).toFixed(2)}</td>
                 <td>
                   <span className={`status ${i.status}`}>{STATUS_LABEL[i.status] ?? i.status}</span>
                 </td>
