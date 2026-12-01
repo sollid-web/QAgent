@@ -3,13 +3,13 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {StewardVault} from "../src/StewardVault.sol";
+import {QAgentVault} from "../src/QAgentVault.sol";
 import {MockUSD8} from "../src/mocks/MockUSD8.sol";
 import {Signing} from "./Signing.sol";
 
-contract StewardVaultTest is Test {
+contract QAgentVaultTest is Test {
     MockUSD8 token;
-    StewardVault vault;
+    QAgentVault vault;
 
     address owner = makeAddr("owner");
     address agent = makeAddr("agent");
@@ -27,10 +27,10 @@ contract StewardVaultTest is Test {
         vm.warp(1_765_000_000);
         (issuer, issuerKey) = makeAddrAndKey("rider-phone");
         token = new MockUSD8();
-        vault = new StewardVault(
+        vault = new QAgentVault(
             IERC20(address(token)),
             owner,
-            StewardVault.Policy({maxPerPayment: uint128(500 * ONE), dailyCap: uint128(300 * ONE), approvalThreshold: uint128(100 * ONE)})
+            QAgentVault.Policy({maxPerPayment: uint128(500 * ONE), dailyCap: uint128(300 * ONE), approvalThreshold: uint128(100 * ONE)})
         );
         token.mint(address(vault), 1_000 * ONE);
         vm.startPrank(owner);
@@ -51,33 +51,33 @@ contract StewardVaultTest is Test {
 
     function test_strangerCannotPay() public {
         vm.prank(stranger);
-        vm.expectRevert(StewardVault.NotAgent.selector);
+        vm.expectRevert(QAgentVault.NotAgent.selector);
         vault.pay(supplier, SUPPLIER_NAME, ONE, "INV-1");
     }
 
     function test_unknownPayeeRefused() public {
         vm.prank(agent);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.UnknownPayee.selector, stranger));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.UnknownPayee.selector, stranger));
         vault.pay(stranger, SUPPLIER_NAME, ONE, "INV-1");
     }
 
     function test_nameMismatchRefused() public {
         vm.prank(agent);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.PayeeNameMismatch.selector, supplier));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.PayeeNameMismatch.selector, supplier));
         vault.pay(supplier, keccak256("Adebayo Food Ltd"), ONE, "INV-1");
     }
 
     function test_duplicateInvoiceRefused() public {
         vm.startPrank(agent);
         vault.pay(supplier, SUPPLIER_NAME, ONE, "INV-1");
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.RefAlreadyUsed.selector, bytes32("INV-1")));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.RefAlreadyUsed.selector, bytes32("INV-1")));
         vault.pay(supplier, SUPPLIER_NAME, ONE, "INV-1");
         vm.stopPrank();
     }
 
     function test_perPaymentCap() public {
         vm.prank(agent);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.OverPerPaymentCap.selector, 501 * ONE, 500 * ONE));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverPerPaymentCap.selector, 501 * ONE, 500 * ONE));
         vault.pay(supplier, SUPPLIER_NAME, 501 * ONE, "INV-1");
     }
 
@@ -86,7 +86,7 @@ contract StewardVaultTest is Test {
         vault.pay(supplier, SUPPLIER_NAME, 100 * ONE, "A");
         vault.pay(supplier, SUPPLIER_NAME, 100 * ONE, "B");
         vault.pay(supplier, SUPPLIER_NAME, 100 * ONE, "C");
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.OverDailyCap.selector, 301 * ONE, 300 * ONE));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverDailyCap.selector, 301 * ONE, 300 * ONE));
         vault.pay(supplier, SUPPLIER_NAME, ONE, "D");
         vm.warp(block.timestamp + 1 days);
         vault.pay(supplier, SUPPLIER_NAME, ONE, "D");
@@ -98,7 +98,7 @@ contract StewardVaultTest is Test {
         vault.setPayee(supplier, SUPPLIER_NAME, uint128(50 * ONE), true);
         vm.startPrank(agent);
         vault.pay(supplier, SUPPLIER_NAME, 50 * ONE, "A");
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.OverPayeeDailyCap.selector, 51 * ONE, 50 * ONE));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverPayeeDailyCap.selector, 51 * ONE, 50 * ONE));
         vault.pay(supplier, SUPPLIER_NAME, ONE, "B");
         vm.stopPrank();
     }
@@ -107,7 +107,7 @@ contract StewardVaultTest is Test {
         vm.prank(owner);
         vault.setPaused(true);
         vm.prank(agent);
-        vm.expectRevert(StewardVault.Paused.selector);
+        vm.expectRevert(QAgentVault.Paused.selector);
         vault.pay(supplier, SUPPLIER_NAME, ONE, "INV-1");
     }
 
@@ -118,16 +118,16 @@ contract StewardVaultTest is Test {
         assertEq(token.balanceOf(supplier), 0);
 
         vm.prank(agent);
-        vm.expectRevert(StewardVault.NotOwner.selector);
+        vm.expectRevert(QAgentVault.NotOwner.selector);
         vault.approve(0);
 
         vm.prank(owner);
         vault.approve(0);
         assertEq(token.balanceOf(supplier), 250 * ONE);
-        assertEq(uint8(vault.getRequest(0).status), uint8(StewardVault.RequestStatus.Approved));
+        assertEq(uint8(vault.getRequest(0).status), uint8(QAgentVault.RequestStatus.Approved));
 
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.NotPending.selector, 0));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.NotPending.selector, 0));
         vault.approve(0);
     }
 
@@ -138,7 +138,7 @@ contract StewardVaultTest is Test {
         vault.reject(0);
         assertEq(token.balanceOf(supplier), 0);
         vm.prank(agent);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.RefAlreadyUsed.selector, bytes32("BIG")));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.RefAlreadyUsed.selector, bytes32("BIG")));
         vault.pay(supplier, SUPPLIER_NAME, 250 * ONE, "BIG");
     }
 
@@ -161,8 +161,8 @@ contract StewardVaultTest is Test {
         vault.openLine(merchant, issuer, limit, uint64(block.timestamp + 7 days));
     }
 
-    function _voucher(uint256 amount, bytes32 id) internal view returns (StewardVault.Voucher memory v, bytes memory sig) {
-        v = StewardVault.Voucher({merchant: merchant, amount: amount, voucherId: id, issuedAt: uint64(block.timestamp)});
+    function _voucher(uint256 amount, bytes32 id) internal view returns (QAgentVault.Voucher memory v, bytes memory sig) {
+        v = QAgentVault.Voucher({merchant: merchant, amount: amount, voucherId: id, issuedAt: uint64(block.timestamp)});
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(issuerKey, vault.voucherDigest(v));
         sig = abi.encodePacked(r, s, vv);
     }
@@ -172,20 +172,20 @@ contract StewardVaultTest is Test {
         assertEq(vault.reserved(), 600 * ONE);
         assertEq(vault.free(), 400 * ONE);
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.InsufficientFree.selector, 401 * ONE, 400 * ONE));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.InsufficientFree.selector, 401 * ONE, 400 * ONE));
         vault.withdraw(owner, 401 * ONE);
     }
 
     function test_agentCannotSpendReserved() public {
         _openLine(uint128(950 * ONE));
         vm.prank(agent);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.InsufficientFree.selector, 60 * ONE, 50 * ONE));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.InsufficientFree.selector, 60 * ONE, 50 * ONE));
         vault.pay(supplier, SUPPLIER_NAME, 60 * ONE, "A");
     }
 
     function test_redeemByRelayer() public {
         _openLine(uint128(100 * ONE));
-        (StewardVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
         vm.prank(relayer);
         vault.redeem(v, sig);
         assertEq(token.balanceOf(merchant), 30 * ONE);
@@ -194,25 +194,25 @@ contract StewardVaultTest is Test {
 
     function test_voucherCannotBeRedeemedTwice() public {
         _openLine(uint128(100 * ONE));
-        (StewardVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
         vault.redeem(v, sig);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.VoucherAlreadyUsed.selector, bytes32("v1")));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.VoucherAlreadyUsed.selector, bytes32("v1")));
         vault.redeem(v, sig);
     }
 
     function test_vouchersCannotOverdrawLine() public {
         _openLine(uint128(100 * ONE));
-        (StewardVault.Voucher memory a, bytes memory sa) = _voucher(70 * ONE, "a");
-        (StewardVault.Voucher memory b, bytes memory sb) = _voucher(40 * ONE, "b");
+        (QAgentVault.Voucher memory a, bytes memory sa) = _voucher(70 * ONE, "a");
+        (QAgentVault.Voucher memory b, bytes memory sb) = _voucher(40 * ONE, "b");
         vault.redeem(a, sa);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.OverLine.selector, 110 * ONE, 100 * ONE));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverLine.selector, 110 * ONE, 100 * ONE));
         vault.redeem(b, sb);
     }
 
     function test_wrongIssuerRefused() public {
         _openLine(uint128(100 * ONE));
         (, uint256 otherKey) = makeAddrAndKey("thief");
-        StewardVault.Voucher memory v = StewardVault.Voucher({merchant: merchant, amount: ONE, voucherId: "x", issuedAt: 1});
+        QAgentVault.Voucher memory v = QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "x", issuedAt: 1});
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(otherKey, vault.voucherDigest(v));
         vm.expectRevert();
         vault.redeem(v, abi.encodePacked(r, s, vv));
@@ -220,7 +220,7 @@ contract StewardVaultTest is Test {
 
     function test_tamperedAmountRefused() public {
         _openLine(uint128(100 * ONE));
-        (StewardVault.Voucher memory v, bytes memory sig) = _voucher(10 * ONE, "v1");
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(10 * ONE, "v1");
         v.amount = 90 * ONE;
         vm.expectRevert();
         vault.redeem(v, sig);
@@ -230,7 +230,7 @@ contract StewardVaultTest is Test {
         _openLine(uint128(100 * ONE));
         vm.prank(owner);
         vault.setPaused(true);
-        (StewardVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
         vault.redeem(v, sig);
         assertEq(token.balanceOf(merchant), 30 * ONE);
     }
@@ -238,9 +238,9 @@ contract StewardVaultTest is Test {
     function test_lineCannotShrinkOrCloseEarly() public {
         _openLine(uint128(100 * ONE));
         vm.startPrank(owner);
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.LineActive.selector, merchant));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.LineActive.selector, merchant));
         vault.closeLine(merchant);
-        vm.expectRevert(StewardVault.LineCannotShrink.selector);
+        vm.expectRevert(QAgentVault.LineCannotShrink.selector);
         vault.extendLine(merchant, uint128(50 * ONE), uint64(block.timestamp + 7 days));
         vault.extendLine(merchant, uint128(150 * ONE), uint64(block.timestamp + 8 days));
         vm.stopPrank();
@@ -249,11 +249,11 @@ contract StewardVaultTest is Test {
 
     function test_expiredLineClosesAndReleases() public {
         _openLine(uint128(100 * ONE));
-        (StewardVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(30 * ONE, "v1");
         vault.redeem(v, sig);
         vm.warp(block.timestamp + 7 days + 1);
-        (StewardVault.Voucher memory late, bytes memory lsig) = _voucher(10 * ONE, "v2");
-        vm.expectRevert(abi.encodeWithSelector(StewardVault.LineExpired.selector, merchant));
+        (QAgentVault.Voucher memory late, bytes memory lsig) = _voucher(10 * ONE, "v2");
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.LineExpired.selector, merchant));
         vault.redeem(late, lsig);
         vm.prank(owner);
         vault.closeLine(merchant);
@@ -287,7 +287,7 @@ contract StewardVaultTest is Test {
         uint256 paid;
         for (uint256 i; i < amounts.length; i++) {
             uint256 amt = bound(amounts[i], 1, 60 * ONE);
-            (StewardVault.Voucher memory v, bytes memory sig) = _voucher(amt, bytes32(i + 1));
+            (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(amt, bytes32(i + 1));
             try vault.redeem(v, sig) {
                 paid += amt;
             } catch {}

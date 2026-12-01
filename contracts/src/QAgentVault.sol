@@ -21,7 +21,7 @@ interface IERC3009 {
     ) external;
 }
 
-/// @title StewardVault
+/// @title QAgentVault
 /// @notice A keyless tUSD8 business account with two ways to spend:
 ///
 ///  1. **Agent payments (online).** An AI agent key can pay registered payees, but only inside
@@ -36,7 +36,7 @@ interface IERC3009 {
 ///     Because a line pays only its own merchant, the merchant sees every voucher that can draw on
 ///     it, so it can refuse one that would overdraw the line. Pausing does not stop redemption:
 ///     that is the guarantee the merchant relies on. The owner's risk is capped at the line.
-contract StewardVault is EIP712 {
+contract QAgentVault is EIP712 {
     using SafeERC20 for IERC20;
 
     // ─── Types ──────────────────────────────────────────────────────────────
@@ -158,7 +158,7 @@ contract StewardVault is EIP712 {
         _;
     }
 
-    constructor(IERC20 token_, address owner_, Policy memory policy_) EIP712("StewardVault", "1") {
+    constructor(IERC20 token_, address owner_, Policy memory policy_) EIP712("QAgentVault", "1") {
         if (address(token_) == address(0) || owner_ == address(0)) revert ZeroAddress();
         token = token_;
         owner = owner_;
