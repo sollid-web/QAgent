@@ -1,7 +1,18 @@
 "use client";
 
-import { encodeVoucher, qagentVaultAbi, signVoucher, type Voucher } from "@aevum-kit/aevum";
-import { useEffect, useMemo, useState } from "react";
+import {
+  encodeVoucher,
+  isSealedKey,
+  pinProblem,
+  qagentVaultAbi,
+  sealKey,
+  signVoucher,
+  unsealKey,
+  WrongPinError,
+  type SealedKey,
+  type Voucher,
+} from "@aevum-kit/aevum";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useReadContract } from "wagmi";
@@ -10,7 +21,12 @@ import { useOnline } from "@/components/useOnline";
 import { short } from "@/lib/order";
 import { fmt, store, toUnits, useVault } from "@/lib/qagent";
 
-const KEY = "qagent:rider:key";
+/** Before PINs, the key was stored here in the clear. Migrated to SEALED, then removed. */
+const LEGACY_KEY = "qagent:rider:key";
+/** The voucher key, encrypted with the rider's PIN. */
+const SEALED = "qagent:rider:sealed";
+/** Lock again after this long without signing. */
+const AUTO_LOCK_MS = 10 * 60_000;
 const ISSUED = "qagent:rider:issued";
 const MERCHANTS = "qagent:rider:merchants";
 /** Line ids per merchant, saved while online so the rider can still sign offline. */
@@ -19,7 +35,10 @@ const LINES = "qagent:rider:lines";
 export default function RiderPage() {
   const { vault, chainId, net } = useVault();
   const online = useOnline();
+  /** The decrypted key: in memory only, while unlocked. */
   const [key, setKey] = useState<Hex | null>(null);
+  const [sealed, setSealed] = useState<SealedKey | null>(null);
+  const [legacy, setLegacy] = useState<Hex | null>(null);
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
   const [issued, setIssued] = useState<Voucher[]>([]);
@@ -29,8 +48,10 @@ export default function RiderPage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    const k = store.get<string | null>(KEY, null);
-    setKey(k && isHex(k) && k.length === 66 ? (k as Hex) : null);
+    const s = store.get<unknown>(SEALED, null);
+    setSealed(isSealedKey(s) ? s : null);
+    const k = store.get<string | null>(LEGACY_KEY, null);
+    setLegacy(k && isHex(k) && k.length === 66 ? (k as Hex) : null);
     setIssued(store.get<Voucher[]>(ISSUED, []));
     const r = store.get<string[]>(MERCHANTS, []);
     setRecent(r);
@@ -38,6 +59,34 @@ export default function RiderPage() {
   }, []);
 
   const account = useMemo(() => (key ? privateKeyToAccount(key) : null), [key]);
+  const myAddress = account?.address ?? sealed?.address ?? (legacy ? privateKeyToAccount(legacy).address : undefined);
+
+  // Lock again after a while without signing.
+  const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touch = useCallback(() => {
+    if (lockTimer.current) clearTimeout(lockTimer.current);
+    lockTimer.current = setTimeout(() => setKey(null), AUTO_LOCK_MS);
+  }, []);
+  useEffect(() => {
+    if (key) touch();
+    return () => {
+      if (lockTimer.current) clearTimeout(lockTimer.current);
+    };
+  }, [key, touch]);
+
+  async function protect(pin: string) {
+    const pk = legacy ?? generatePrivateKey();
+    const s = await sealKey(pk, pin);
+    store.set(SEALED, s);
+    try {
+      localStorage.removeItem(LEGACY_KEY);
+    } catch {
+      /* ignore */
+    }
+    setSealed(s);
+    setLegacy(null);
+    setKey(pk);
+  }
 
   // Online only: show how much is left on this merchant's line. Offline, the rider signs anyway;
   // the merchant's phone is the one that refuses an overdraw.
@@ -50,7 +99,7 @@ export default function RiderPage() {
     query: { enabled: Boolean(vault && isAddress(merchant) && online) },
   });
   const l = line.data as readonly [Address, bigint, bigint, bigint, bigint, boolean] | undefined;
-  const lineForMe = l && l[2] > 0n && account && l[0].toLowerCase() === account.address.toLowerCase();
+  const lineForMe = l && l[2] > 0n && myAddress && l[0].toLowerCase() === myAddress.toLowerCase();
   const [savedLines, setSavedLines] = useState<Record<string, number>>({});
   useEffect(() => setSavedLines(store.get<Record<string, number>>(LINES, {})), []);
   // Remember this merchant's line id whenever we can see it online.
@@ -64,12 +113,6 @@ export default function RiderPage() {
     setSavedLines(next);
   }, [lineForMe, l, merchant, savedLines]);
   const lineId = isAddress(merchant) ? savedLines[getAddress(merchant).toLowerCase()] : undefined;
-
-  function createKey() {
-    const k = generatePrivateKey();
-    store.set(KEY, k);
-    setKey(k);
-  }
 
   async function sign() {
     if (!account || !vault) return;
@@ -86,6 +129,7 @@ export default function RiderPage() {
       setCurrent(v);
       setAmount("");
       setCopied(false);
+      touch();
     } catch (e) {
       setError((e as Error).message);
     }
@@ -140,12 +184,13 @@ export default function RiderPage() {
           <div className="card">
             <h2>New voucher</h2>
             {!account ? (
-              <>
-                <p className="sub">This phone needs a voucher key first. It never leaves the phone.</p>
-                <button type="button" className="btn" onClick={createKey}>
-                  Create voucher key
-                </button>
-              </>
+              <KeyGate
+                mode={sealed ? "unlock" : legacy ? "protect" : "create"}
+                onPin={async (pin) => {
+                  if (sealed) setKey(await unsealKey(sealed, pin));
+                  else await protect(pin);
+                }}
+              />
             ) : (
               <div className="form">
                 <label>
@@ -184,24 +229,30 @@ export default function RiderPage() {
                   Sign voucher
                 </button>
                 {error && <p className="err">{error}</p>}
+                <button type="button" className="btn ghost small" onClick={() => setKey(null)}>
+                  Lock
+                </button>
               </div>
             )}
           </div>
 
           <div className="stack">
-            {account && (
+            {myAddress && (
               <div className="card">
                 <h2>This phone&apos;s voucher key</h2>
                 <p className="sub">Give this address to the business owner. They open a line for each merchant with it.</p>
-                <code style={{ overflowWrap: "anywhere" }}>{account.address}</code>
+                <code style={{ overflowWrap: "anywhere" }}>{myAddress}</code>
                 <div style={{ marginTop: 10 }}>
-                  <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(account.address)}>
+                  <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(myAddress)}>
                     Copy address
                   </button>
                 </div>
                 <p className="faint" style={{ marginTop: 10 }}>
-                  Test networks only. Anyone holding this phone can sign vouchers up to the lines opened for this key, so lines should stay
-                  small.
+                  {sealed
+                    ? "The key is encrypted with your PIN on this phone and locks after 10 minutes without signing. "
+                    : "This key isn't protected by a PIN yet. "}
+                  Test networks only. Lines should stay small: a phone that's lost unlocked, or a weak PIN, puts at most the lines for this key at
+                  risk.
                 </p>
               </div>
             )}
@@ -227,5 +278,80 @@ export default function RiderPage() {
         </div>
       )}
     </main>
+  );
+}
+
+/** Create, protect or unlock the voucher key with a PIN. Works offline. */
+function KeyGate({ mode, onPin }: { mode: "create" | "protect" | "unlock"; onPin: (pin: string) => Promise<void> }) {
+  const [pin, setPin] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fails, setFails] = useState(0);
+  const [waitUntil, setWaitUntil] = useState(0);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (waitUntil <= Date.now()) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [waitUntil]);
+  const waiting = Math.max(0, Math.ceil((waitUntil - Date.now()) / 1000));
+  const setting = mode !== "unlock";
+  const problem = setting ? pinProblem(pin) : null;
+
+  async function go() {
+    setError(null);
+    if (setting && pin !== again) return setError("The two PINs don't match.");
+    setBusy(true);
+    try {
+      await onPin(pin);
+    } catch (e) {
+      if (e instanceof WrongPinError) {
+        const n = fails + 1;
+        setFails(n);
+        if (n >= 5) setWaitUntil(Date.now() + 30_000 * 2 ** Math.min(n - 5, 5));
+        setError(n >= 5 ? "Wrong PIN. Wait before trying again." : "Wrong PIN.");
+      } else {
+        setError((e as Error).message);
+      }
+    } finally {
+      setBusy(false);
+      setPin("");
+      setAgain("");
+    }
+  }
+
+  return (
+    <div className="form">
+      <p className="sub">
+        {mode === "create" && "Create this phone's voucher key and protect it with a PIN. The key never leaves the phone."}
+        {mode === "protect" && "This phone's voucher key is stored without a PIN. Choose one to encrypt it."}
+        {mode === "unlock" && "Enter your PIN to sign vouchers. Works with no connection."}
+      </p>
+      <label>
+        {setting ? "Choose a PIN or passphrase" : "PIN"}
+        <input
+          className="field"
+          type="password"
+          inputMode={setting ? "text" : "text"}
+          autoComplete={setting ? "new-password" : "current-password"}
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !setting && pin && go()}
+        />
+      </label>
+      {setting && (
+        <label>
+          Repeat it
+          <input className="field" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+        </label>
+      )}
+      {setting && pin && problem && <p className="faint">{problem}</p>}
+      <button type="button" className="btn big" disabled={busy || !pin || Boolean(problem) || waiting > 0} onClick={go}>
+        {busy ? "Working…" : waiting > 0 ? `Try again in ${waiting}s` : mode === "create" ? "Create voucher key" : mode === "protect" ? "Protect with PIN" : "Unlock"}
+      </button>
+      {error && <p className="err">{error}</p>}
+      {setting && <p className="faint">Longer is safer. If you forget it, the business owner opens new lines for a new key.</p>}
+    </div>
   );
 }

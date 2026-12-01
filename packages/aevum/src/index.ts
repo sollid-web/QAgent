@@ -5,3 +5,4 @@ export * from "./logs";
 export * from "./anvil";
 export * from "./qagent";
 export * from "./voucher";
+export * from "./keystore";

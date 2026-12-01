@@ -303,7 +303,8 @@ pnpm deploy
           <section id="limits">
             <h2>Limits and trade-offs</h2>
             <ul>
-              <li><strong>Testnet only.</strong> Not audited. The rider key lives in the phone&apos;s browser storage, so lines should stay small.</li>
+              <li><strong>Testnet only.</strong> Not audited.</li>
+              <li><strong>The rider key is encrypted with a PIN</strong> (PBKDF2 + AES-GCM, in the browser) and locks after 10 minutes without signing. That stops someone who picks up the phone, but not an attacker who copies the phone&apos;s storage and guesses a short PIN offline, so lines should stay small. A hardware-backed key (passkey) is the next step.</li>
               <li><strong>One line per merchant</strong>, with one rider key. More riders means more merchants or a later version with several issuers per line.</li>
               <li><strong>Owner approval bypasses the daily cap</strong> (a human signed off), but still can&apos;t touch reserved money.</li>
               <li><strong>The owner is a single wallet.</strong> On mainnet it should be a multisig.</li>
