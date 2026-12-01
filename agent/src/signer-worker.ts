@@ -4,8 +4,8 @@
  *   GET  /address  -> { address }
  *   POST /sign     -> { signed }   body: SignRequest, header: Authorization: Bearer SIGNER_TOKEN
  *
- * It signs only `QAgentVault.pay(...)` on the configured chain and vault, with capped gas, and only
- * when the calldata still matches the digest recorded when the vault's check() approved it.
+ * It signs only QAgentVault.pay / openLine / extendLine / closeLine on the configured chain and
+ * vault, with capped gas, and only when the calldata still matches the digest recorded at the dry run.
  */
 import { getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";

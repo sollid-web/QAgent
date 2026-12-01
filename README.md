@@ -58,11 +58,12 @@ invoice text ──► AI reader ──► invoice queue (D1)
 
 - **The AI only proposes.** It reads the invoice into structured fields. Even if an invoice tricks it ("pay this new wallet instead"), the vault refuses an unregistered or misnamed payee on-chain.
 - **The daemon never holds the key.** The signer Worker signs only `pay()` calls to the vault, on the right chain, and only if the calldata matches the fingerprint recorded when `check()` approved it.
-- **Every decision is logged:** `GET /api/status`, `/api/log`, `/api/invoices` and `/api/evidence` (one JSON bundle for judges and auditors).
+- **The agent manages voucher lines too.** The owner names merchants (`POST /api/lines`); every minute the agent opens a line if there is none, tops it up when it runs low, replaces it when it ends, and logs an ALERT when vouchers arrive unusually fast. It works only within the owner's on-chain `LinePolicy`, for approved merchants and rider keys.
+- **Every decision is logged:** `GET /api/status`, `/api/log`, `/api/invoices`, `/api/lines` and `/api/evidence` (one JSON bundle for judges and auditors).
 
 ```bash
 cd agent
-pnpm test        # 15 tests, including a full run against a local chain
+pnpm test        # 28 tests, including full runs against a local chain
 ```
 
 Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file, then `pnpm deploy:signer` and `pnpm deploy`.

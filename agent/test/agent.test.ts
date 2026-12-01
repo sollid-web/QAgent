@@ -57,6 +57,21 @@ describe("signer rules", () => {
     checkSignRequest({ tx: base, digest: payDigest(44005, vault, payData) }, rules);
   });
 
+  it("signs line management calls, and never owner functions", () => {
+    const open = encodeFunctionData({ abi: qagentVaultAbi, functionName: "openLine", args: [addr(KEYS.supplier), addr(KEYS.attacker), 1n, 2n] });
+    checkSignRequest({ tx: { ...base, data: open }, digest: payDigest(44005, vault, open) }, rules);
+    for (const [functionName, args] of [
+      ["setPaused", [false]],
+      ["setAgent", [addr(KEYS.attacker), true]],
+      ["setLinePolicy", [{ maxPerLine: 1n, maxAgentReserved: 1n, maxDuration: 1n }]],
+      ["approve", [0n]],
+      ["proposeOwner", [addr(KEYS.attacker)]],
+    ] as const) {
+      const data = encodeFunctionData({ abi: qagentVaultAbi, functionName: functionName as never, args: args as never });
+      assert.throws(() => checkSignRequest({ tx: { ...base, data }, digest: payDigest(44005, vault, data) }, rules), /not allowed/);
+    }
+  });
+
   it("refuses anything else", () => {
     const withdraw = encodeFunctionData({ abi: qagentVaultAbi, functionName: "withdraw", args: [addr(KEYS.attacker), 1n] });
     const cases: [Partial<typeof base>, RegExp][] = [

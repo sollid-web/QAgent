@@ -309,6 +309,8 @@ table.data td.num { text-align: right; font-variant-numeric: tabular-nums; white
 .feed .kind.BLOCK, .feed .kind.ERROR { color: var(--bad); }
 .feed .kind.EXEC { color: var(--good); }
 .feed .kind.APPROVAL { color: var(--warn); }
+.feed .kind.ALERT { color: var(--bad); font-weight: 700; }
+.feed .kind.LINE { color: var(--good); }
 .feed .detail { color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
 .muted { color: var(--text-muted); }
 .faint { color: var(--text-faint); font-size: 13px; }

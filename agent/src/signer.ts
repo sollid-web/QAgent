@@ -48,9 +48,16 @@ export function payDigest(chainId: number, vault: Address, data: Hex): Hex {
 export class SignerRefused extends Error {}
 
 /**
+ * The only vault functions the agent key may call: paying invoices and managing voucher lines.
+ * Never withdraw, setAgent, setPolicy, setPaused, approve or any other owner function (the vault
+ * would refuse them anyway; the signer refuses first).
+ */
+export const SIGNABLE = new Set(["pay", "openLine", "extendLine", "closeLine"]);
+
+/**
  * The signer's own rules, checked before it signs. Even if the daemon is fully compromised, its
- * signer will only ever produce `vault.pay(...)` transactions on the right chain with sane gas;
- * the vault then applies the payment rules on-chain.
+ * signer will only ever produce vault.pay / openLine / extendLine / closeLine transactions on the
+ * right chain with sane gas; the vault then applies its rules on-chain.
  */
 export function checkSignRequest(req: SignRequest, rules: SignerRules): void {
   const { tx } = req;
@@ -62,7 +69,7 @@ export function checkSignRequest(req: SignRequest, rules: SignerRules): void {
   } catch {
     throw new SignerRefused("calldata is not a vault call");
   }
-  if (fn !== "pay") throw new SignerRefused(`function ${fn} is not allowed`);
+  if (!SIGNABLE.has(fn)) throw new SignerRefused(`function ${fn} is not allowed`);
   if (BigInt(tx.gas) > rules.maxGas) throw new SignerRefused("gas limit too high");
   if (BigInt(tx.gasPrice) > rules.maxGasPrice) throw new SignerRefused("gas price too high");
   if (payDigest(tx.chainId, tx.to, tx.data) !== req.digest) throw new SignerRefused("digest mismatch");

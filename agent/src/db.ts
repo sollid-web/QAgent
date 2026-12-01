@@ -38,7 +38,7 @@ export interface InvoiceRow {
   updated_at: number;
 }
 
-export type LogKind = "TICK" | "READ" | "POLICY" | "BLOCK" | "SIGN" | "EXEC" | "APPROVAL" | "ERROR" | "CONFIG";
+export type LogKind = "TICK" | "READ" | "POLICY" | "BLOCK" | "SIGN" | "EXEC" | "APPROVAL" | "ERROR" | "CONFIG" | "LINE" | "ALERT";
 
 export async function log(
   db: Database,

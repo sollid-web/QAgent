@@ -8,13 +8,15 @@
  *   GET  /api/status     vault state + last ticks: "is it really running?"
  *   GET  /api/log        audit trail of every decision
  *   GET  /api/invoices   invoices and their status
+ *   GET  /api/lines      voucher lines the agent manages, with their live state
  *   GET  /api/evidence   one JSON bundle for judges and auditors
  * Owner only (Authorization: Bearer ADMIN_TOKEN):
  *   POST /api/invoices   { text } to have the agent read an invoice, or structured fields
+ *   POST /api/lines      { merchant, issuer, label?, target, refillBelow, durationHours, active? }
  * Scheduler (x-daemon-secret: DAEMON_SECRET):
  *   POST /api/tick       run one cycle now
  */
-import { createPublicClient, defineChain, formatUnits, getAddress, http, type Address } from "viem";
+import { createPublicClient, defineChain, formatUnits, getAddress, http, isAddress, parseUnits, type Address } from "viem";
 import { invoiceRefHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
@@ -231,10 +233,12 @@ export async function handle(request: Request, env: Env): Promise<Response> {
 
   if (path === "/api/evidence" && method === "GET") {
     const explorer = env.EXPLORER_URL ?? "https://explorer-test.qday.info";
-    const [invoices, logRows, tickCount] = await Promise.all([
+    const [invoices, logRows, tickCount, lineTargets, redemptions] = await Promise.all([
       env.DB.prepare("SELECT ref, payee_name, payee_address, amount, status, reason, tx_hash, request_id, updated_at FROM invoices ORDER BY id").all<InvoiceRow>(),
       env.DB.prepare("SELECT ts, kind, title, detail, tx_hash FROM log ORDER BY id DESC LIMIT 200").all(),
       env.DB.prepare("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM ticks").first(),
+      env.DB.prepare("SELECT merchant, issuer, label, target, refill_below, duration, active FROM line_targets").all<Record<string, string>>(),
+      env.DB.prepare("SELECT tx_hash, merchant, line_id, amount, ts FROM redemptions ORDER BY ts DESC LIMIT 100").all<Record<string, string>>(),
     ]);
     let vault: unknown;
     try {
@@ -253,6 +257,16 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         amount: formatUnits(BigInt(r.amount), 6),
         txUrl: r.tx_hash ? `${explorer}/tx/${r.tx_hash}` : null,
       })),
+      managedLines: lineTargets.results.map((r) => ({
+        ...r,
+        target: formatUnits(BigInt(r.target), 6),
+        refill_below: formatUnits(BigInt(r.refill_below), 6),
+      })),
+      voucherRedemptions: redemptions.results.map((r) => ({
+        ...r,
+        amount: formatUnits(BigInt(r.amount), 6),
+        txUrl: `${explorer}/tx/${r.tx_hash}`,
+      })),
       log: logRows.results,
     });
   }
@@ -262,6 +276,70 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       return json(env, { error: "unauthorised" }, 401);
     }
     return addInvoice(env, request);
+  }
+
+  if (path === "/api/lines" && method === "GET") {
+    const targets = await env.DB.prepare("SELECT * FROM line_targets ORDER BY created_at").all<Record<string, unknown>>();
+    const c = client(env);
+    const out = [];
+    for (const tg of targets.results) {
+      let line: unknown = null;
+      try {
+        const [issuer, expiresAt, limit, redeemed, id, byAgent] = await c.readContract({
+          address: getAddress(env.VAULT_ADDRESS),
+          abi: qagentVaultAbi,
+          functionName: "lines",
+          args: [tg.merchant as Address],
+        });
+        line = limit === 0n ? null : { id: Number(id), issuer, expiresAt: Number(expiresAt), limit: formatUnits(limit, 6), redeemed: formatUnits(redeemed, 6), available: formatUnits(limit - redeemed, 6), byAgent };
+      } catch {
+        /* RPC hiccup: show the target without live state */
+      }
+      out.push({
+        ...tg,
+        target: formatUnits(BigInt(tg.target as string), 6),
+        refill_below: formatUnits(BigInt(tg.refill_below as string), 6),
+        line,
+      });
+    }
+    return json(env, out);
+  }
+
+  if (path === "/api/lines" && method === "POST") {
+    if (!sameSecret(request.headers.get("authorization") ?? "", `Bearer ${env.ADMIN_TOKEN}`)) {
+      return json(env, { error: "unauthorised" }, 401);
+    }
+    const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const merchant = String(b.merchant ?? "");
+    const issuer = String(b.issuer ?? "");
+    const amt = (k: string) => {
+      const v = String(b[k] ?? "");
+      if (!/^\d+(\.\d{1,6})?$/.test(v)) throw new Error(`${k} must be a tUSD8 amount like "2.5"`);
+      return parseUnits(v, 6);
+    };
+    try {
+      if (!isAddress(merchant) || !isAddress(issuer)) throw new Error("merchant and issuer must be addresses");
+      const target = amt("target");
+      const refill = amt("refillBelow");
+      if (target === 0n || refill > target) throw new Error("target must be above zero and at least refillBelow");
+      const hours = Number(b.durationHours);
+      if (!(hours >= 1 && hours <= 24 * 90)) throw new Error("durationHours must be between 1 and 2160");
+      const active = b.active === false ? 0 : 1;
+      const label = String(b.label ?? "").slice(0, 60);
+      const t = now();
+      await env.DB.prepare(
+        `INSERT INTO line_targets (merchant, issuer, label, target, refill_below, duration, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(merchant) DO UPDATE SET issuer = excluded.issuer, label = excluded.label, target = excluded.target,
+           refill_below = excluded.refill_below, duration = excluded.duration, active = excluded.active, updated_at = excluded.updated_at`,
+      )
+        .bind(merchant.toLowerCase(), getAddress(issuer), label, target.toString(), refill.toString(), Math.round(hours * 3600), active, t, t)
+        .run();
+      await log(env.DB, t, "CONFIG", `${active ? "Managing" : "Stopped managing"} lines for ${label || merchant}`, `${formatUnits(target, 6)} tUSD8 available, top up below ${formatUnits(refill, 6)}, ${hours}h per line, rider ${issuer}`);
+      return json(env, { ok: true }, 201);
+    } catch (e) {
+      return json(env, { error: (e as Error).message }, 400);
+    }
   }
 
   if (path === "/api/tick" && method === "POST") {

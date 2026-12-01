@@ -50,3 +50,26 @@ CREATE TABLE IF NOT EXISTS ticks (
   outcome TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ticks_ts ON ticks (ts DESC);
+
+-- Merchant lines the owner asked the agent to look after (POST /api/lines).
+CREATE TABLE IF NOT EXISTS line_targets (
+  merchant TEXT PRIMARY KEY,          -- lower-case address
+  issuer TEXT NOT NULL,               -- rider key the lines are bound to
+  label TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL,               -- tUSD8 base units that should be available
+  refill_below TEXT NOT NULL,         -- top up when what's left drops below this
+  duration INTEGER NOT NULL,          -- seconds a line should last
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- Voucher redemptions seen on-chain, for burst alerts and the evidence bundle.
+CREATE TABLE IF NOT EXISTS redemptions (
+  tx_hash TEXT PRIMARY KEY,
+  merchant TEXT NOT NULL,
+  line_id INTEGER NOT NULL,
+  amount TEXT NOT NULL,
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS redemptions_ts ON redemptions (ts DESC);

@@ -101,12 +101,12 @@ export default function DocsPage() {
                   <tr>
                     <td><strong>Agent daemon</strong></td>
                     <td><code>agent/src/index.ts</code> (Cloudflare Worker)</td>
-                    <td>Runs every minute. Reads invoices, dry-runs each payment with the vault&apos;s <code>check()</code>, sends approved ones to the signer, broadcasts, and logs every decision.</td>
+                    <td>Runs every minute. Reads invoices, dry-runs each payment with the vault&apos;s <code>check()</code>, sends approved ones to the signer, broadcasts, and logs every decision. Also keeps approved merchants&apos; voucher lines open and topped up, and flags unusual voucher activity.</td>
                   </tr>
                   <tr>
                     <td><strong>Signer</strong></td>
                     <td><code>agent/src/signer-worker.ts</code> (separate Worker)</td>
-                    <td>Holds the agent key. Signs only <code>vault.pay(…)</code> on Aevum, with capped gas, and only if the call is exactly the one <code>check()</code> approved.</td>
+                    <td>Holds the agent key. Signs only <code>pay</code>, <code>openLine</code>, <code>extendLine</code> and <code>closeLine</code> on the vault, on Aevum, with capped gas, and only if the call is exactly the one the dry run approved. Never an owner function.</td>
                   </tr>
                   <tr>
                     <td><strong>Web app</strong></td>
@@ -289,9 +289,11 @@ pnpm deploy
                   <tr><td><code>GET /api/health</code></td><td>anyone</td><td>Chain, vault, latest block, signer address, whether AI reading is on.</td></tr>
                   <tr><td><code>GET /api/status</code></td><td>anyone</td><td>Vault state, invoice counts, the last ticks: is the daemon really running?</td></tr>
                   <tr><td><code>GET /api/invoices</code></td><td>anyone</td><td>Every invoice, its status, the reason and the transaction.</td></tr>
-                  <tr><td><code>GET /api/log</code></td><td>anyone</td><td>The decision log: READ, POLICY, BLOCK, SIGN, EXEC, APPROVAL, ERROR.</td></tr>
+                  <tr><td><code>GET /api/log</code></td><td>anyone</td><td>The decision log: READ, POLICY, BLOCK, SIGN, EXEC, APPROVAL, LINE, ALERT, ERROR.</td></tr>
+                  <tr><td><code>GET /api/lines</code></td><td>anyone</td><td>Voucher lines the agent manages, with what&apos;s available on each right now.</td></tr>
                   <tr><td><code>GET /api/evidence</code></td><td>anyone</td><td>One JSON bundle for judges and auditors, with explorer links.</td></tr>
                   <tr><td><code>POST /api/invoices</code></td><td>owner (<code>Authorization: Bearer ADMIN_TOKEN</code>)</td><td><code>{"{ text }"}</code> to have the agent read an invoice.</td></tr>
+                  <tr><td><code>POST /api/lines</code></td><td>owner (<code>Authorization: Bearer ADMIN_TOKEN</code>)</td><td>Ask the agent to keep a merchant&apos;s line open and topped up: merchant, rider key, amount to keep available, top-up threshold, hours per line.</td></tr>
                   <tr><td><code>POST /api/tick</code></td><td>scheduler (<code>x-daemon-secret</code>)</td><td>Runs one cycle now. The cron does this every minute anyway.</td></tr>
                 </tbody>
               </table>

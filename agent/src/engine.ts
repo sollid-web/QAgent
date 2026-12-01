@@ -5,7 +5,8 @@
 //   2. records a fingerprint of the exact call it approved,
 //   3. has the separate signer sign that call (the signer re-checks the fingerprint),
 //   4. broadcasts it, waits for the receipt and records the outcome.
-// It also follows up on payments waiting for the owner's approval.
+// It also follows up on payments waiting for the owner's approval, and runs the line manager
+// (lines.ts), which keeps approved merchants' voucher lines open and topped up.
 //
 // Nothing is kept in memory between ticks: every decision is a row in the database.
 
@@ -19,6 +20,7 @@ import {
 } from "viem";
 import { APPROVAL_TTL_SECONDS, payeeNameHash, qagentVaultAbi, REQUEST_STATUS } from "@aevum-kit/aevum";
 import { log, setStatus, type Database, type InvoiceRow } from "./db";
+import { manageLines, type LineTickResult } from "./lines";
 import { payDigest, type Signer } from "./signer";
 
 export interface EngineDeps {
@@ -34,6 +36,7 @@ export interface EngineDeps {
 
 export interface TickResult {
   outcome: string;
+  lines?: LineTickResult;
   paid: number;
   queuedForApproval: number;
   blocked: number;
@@ -91,7 +94,15 @@ export async function tick(deps: EngineDeps, source = "cron"): Promise<TickResul
     for (const inv of due.results) {
       await handleInvoice(deps, inv, result);
     }
-    result.outcome = `paid ${result.paid}, awaiting approval ${result.queuedForApproval}, blocked ${result.blocked}, failed ${result.failed}`;
+    try {
+      result.lines = await manageLines(deps);
+    } catch (e) {
+      await log(db, deps.now(), "ERROR", "Line manager failed", (e as Error).message);
+    }
+    const l = result.lines;
+    result.outcome =
+      `paid ${result.paid}, awaiting approval ${result.queuedForApproval}, blocked ${result.blocked}, failed ${result.failed}` +
+      (l ? `; lines opened ${l.opened}, topped up ${l.toppedUp}, closed ${l.closed}, alerts ${l.alerts}` : "");
     return result;
   } catch (e) {
     result.outcome = `error: ${(e as Error).message}`;

@@ -5,7 +5,8 @@ import { useState } from "react";
 import { isAddress, type Address } from "viem";
 import { useReadContracts } from "wagmi";
 import { short } from "@/lib/order";
-import { fmt, toUnits, useIsOwner, useVault, useVaultAction, useVaultEvents } from "@/lib/qagent";
+import { agentUrl } from "@/lib/env";
+import { fmt, toUnits, useAgent, useIsOwner, useVault, useVaultAction, useVaultEvents } from "@/lib/qagent";
 
 export default function RulesPage() {
   const v = useVault();
@@ -46,6 +47,7 @@ export default function RulesPage() {
           </div>
           <Lines isOwner={isOwner} free={v.free} />
           <AgentLines isOwner={isOwner} />
+          <ManagedLines />
         </>
       )}
     </main>
@@ -506,6 +508,165 @@ function AgentLines({ isOwner }: { isOwner: boolean }) {
         </div>
       )}
       {act.error && <p className="err">{act.error}</p>}
+    </div>
+  );
+}
+
+interface ManagedLine {
+  merchant: string;
+  issuer: string;
+  label: string;
+  target: string;
+  refill_below: string;
+  duration: number;
+  active: number;
+  line: { id: number; available: string; limit: string; expiresAt: number; byAgent: boolean } | null;
+}
+
+function ManagedLines() {
+  const q = useAgent<ManagedLine[]>("/api/lines", 15_000);
+  const [form, setForm] = useState({ merchant: "", issuer: "", label: "", target: "", refillBelow: "", hours: "48" });
+  const [token, setToken] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!agentUrl) return null;
+
+  async function save(active = true, override?: Partial<typeof form>) {
+    const f = { ...form, ...override };
+    setBusy(true);
+    setMsg(null);
+    try {
+      const tok = token || sessionStorage.getItem("qagent:admin") || "";
+      const res = await fetch(`${agentUrl}/api/lines`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ merchant: f.merchant, issuer: f.issuer, label: f.label, target: f.target, refillBelow: f.refillBelow, durationHours: Number(f.hours), active }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      try {
+        sessionStorage.setItem("qagent:admin", tok);
+      } catch {
+        /* ignore */
+      }
+      setMsg({ ok: true, text: active ? "Saved. The agent acts on its next tick (within a minute)." : "Stopped." });
+      q.refetch();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value.trim() });
+
+  return (
+    <div className="card">
+      <h2>Lines the agent manages</h2>
+      <p className="sub">
+        Tell the agent which merchants to keep a line open for. Every minute it opens a line if there is none, tops it up when it runs low,
+        replaces it when it ends, and raises an alert if vouchers come in unusually fast. The vault still decides: anything outside the
+        limits above is refused.
+      </p>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Merchant</th>
+              <th style={{ textAlign: "right" }}>Keep available</th>
+              <th style={{ textAlign: "right" }}>Available now</th>
+              <th>Line</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {(q.data ?? []).map((m) => (
+              <tr key={m.merchant}>
+                <td>
+                  {m.label || <span className="mono">{short(m.merchant as Address)}</span>}
+                  <div className="faint">
+                    rider {short(m.issuer as Address)} · top up below {m.refill_below} · {Math.round(m.duration / 3600)}h
+                  </div>
+                </td>
+                <td className="num">{m.target}</td>
+                <td className="num">{m.line ? m.line.available : "—"}</td>
+                <td>
+                  {!m.active ? (
+                    <span className="status">stopped</span>
+                  ) : m.line ? (
+                    <span className={`status ${m.line.byAgent ? "ok" : "warn"}`}>#{m.line.id}{m.line.byAgent ? "" : " (yours)"}</span>
+                  ) : (
+                    <span className="status warn">none yet</span>
+                  )}
+                </td>
+                <td>
+                  {m.active ? (
+                    <button
+                      type="button"
+                      className="btn small ghost"
+                      disabled={busy}
+                      onClick={() =>
+                        save(false, { merchant: m.merchant, issuer: m.issuer, label: m.label, target: m.target, refillBelow: m.refill_below, hours: String(m.duration / 3600) })
+                      }
+                    >
+                      Stop
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+            {q.data?.length === 0 && (
+              <tr>
+                <td colSpan={5} className="faint">
+                  None yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="form" style={{ marginTop: 16 }}>
+        <div className="form-row">
+          <label>
+            Merchant address
+            <input className="field" value={form.merchant} onChange={set("merchant")} placeholder="0x…" />
+          </label>
+          <label>
+            Rider key
+            <input className="field" value={form.issuer} onChange={set("issuer")} placeholder="0x…" />
+          </label>
+          <label>
+            Name (optional)
+            <input className="field" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Fuel station, Ikeja" />
+          </label>
+        </div>
+        <div className="form-row">
+          <label>
+            Keep available (tUSD8)
+            <input className="field" value={form.target} onChange={set("target")} inputMode="decimal" />
+          </label>
+          <label>
+            Top up below (tUSD8)
+            <input className="field" value={form.refillBelow} onChange={set("refillBelow")} inputMode="decimal" />
+          </label>
+          <label>
+            Each line lasts (hours)
+            <input className="field" value={form.hours} onChange={set("hours")} inputMode="numeric" />
+          </label>
+        </div>
+        <label>
+          Admin token
+          <input className="field" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" placeholder="same as for invoices" />
+        </label>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || !isAddress(form.merchant) || !isAddress(form.issuer) || !Number(form.target) || form.refillBelow === ""}
+          onClick={() => save(true)}
+        >
+          {busy ? "Saving…" : "Let the agent manage this line"}
+        </button>
+        {msg && <p className={msg.ok ? "ok-text" : "err"}>{msg.text}</p>}
+      </div>
     </div>
   );
 }
