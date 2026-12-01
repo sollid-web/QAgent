@@ -1,0 +1,64 @@
+# QAgent: judging map
+
+Where to find the evidence for each criterion of Aevum Builder Challenge #1. Every claim below points to code, a test or something you can open.
+
+**In one line:** an AI agent that pays a business's suppliers in tUSD8 without being able to pay the wrong person, and offline vouchers that merchants can accept with no connection and are **guaranteed** to be paid.
+
+**Tracks:** Native AI Assistants · Confirmation of Payee · Invoice Payments · Decentralized Payments
+
+| | |
+|---|---|
+| Live app | _added at deployment_ |
+| Agent evidence (JSON) | _added at deployment_ (`/api/evidence`) |
+| Demo video | _added at submission_ |
+| Vault on Aevum testnet | _added at deployment_ |
+| Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
+
+---
+
+## Innovation and originality (20)
+
+- **Offline vouchers with a guarantee.** The other offline designs we found sign a payment on the phone and hope the money is still there at settlement. QAgent reserves money **per merchant** in the vault before any voucher exists, so a merchant can check a voucher on its own phone, with no connection, and know it will be paid. See [Offline vouchers](web/src/app/docs/page.tsx) on the Docs page and *Double spending offline* in [SECURITY.md](SECURITY.md).
+- **An AI agent that manages credit, not just payments.** The agent keeps merchants' voucher lines open and topped up, replaces them when they end, and raises an alert on unusual voucher bursts, inside limits the owner sets on-chain (`LinePolicy`). [`agent/src/lines.ts`](agent/src/lines.ts)
+- **Confirmation of Payee on-chain.** The invoice's payee name must match the name registered for the address, compared as a hash inside the vault. [`QAgentVault.check` / `pay`](contracts/src/QAgentVault.sol)
+
+## Safety, trust and controls (15)
+
+- **The vault is the authority, not the AI or the server.** Registered payees only, name match, each invoice once, max per payment, daily cap, owner approval above a threshold (lapsing after 7 days), pause. [`contracts/src/QAgentVault.sol`](contracts/src/QAgentVault.sol)
+- **Defence in depth.** The daemon never holds the key; a separate signer signs only four vault functions, and only the exact call the dry run approved. [`agent/src/signer.ts`](agent/src/signer.ts)
+- **Bounded worst cases** for a stolen agent key, server, rider phone or admin token, written down in [SECURITY.md](SECURITY.md).
+- **Our own review, published:** six findings and how each was fixed, including one found by the invariant tests. [SECURITY.md → What our review found](SECURITY.md#what-our-review-found)
+- **Rider keys encrypted with a PIN,** auto-lock, and back-off after wrong PINs. [`packages/aevum/src/keystore.ts`](packages/aevum/src/keystore.ts)
+
+## Technical quality and platform integration (15)
+
+- **Tests:** 47 vault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 33 agent tests including full runs against a local chain with the real contract. [Testing](SECURITY.md#testing)
+- **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
+- **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.
+- **CI** runs the contract, agent and web checks on every push. [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+
+## Real-world utility (15)
+
+- **Who it's for:** small businesses that pay suppliers and have staff spending in the field (delivery riders buying fuel, buyers at markets) where coverage drops.
+- **What it replaces:** an AP clerk who could be tricked by a fake invoice, and cash floats handed to riders.
+- **What's still needed for real use** is listed honestly: mainnet stablecoin and cash-out, audit, multisig owner, hardware-backed rider keys. [Docs → Limits and trade-offs](web/src/app/docs/page.tsx)
+
+## User experience and presentation (15)
+
+- **Owner:** one dashboard for balances, approvals, the pause switch, invoices and the agent's decision log; rules and lines on one page.
+- **Rider and merchant:** phone-first pages that work with no connection: sign, show a QR code, scan, a clear green "Good voucher" or red "Don't accept" with the reason, then one tap to redeem when back online. The app pays the gas.
+
+## Demo
+
+_Video link added at submission._ It shows: a genuine invoice paid; a fake "new bank details" invoice refused on-chain; a large invoice waiting for approval; a rider paying a fuel station with the phone offline; an overdraw and a replay refused offline; settlement when back online; the agent topping up the line and flagging a burst.
+
+## Documentation
+
+- [README.md](README.md): what it is and how to run it
+- [Docs page](web/src/app/docs/page.tsx), in the app: how it works, deploying, the agent API, limits
+- [SECURITY.md](SECURITY.md): threats, controls, review findings, tests
+- This file
+
+## Credits
+
+Built on the official [Aevum Starter Kit](https://github.com/qday-io/aevum-starter-kit) (MIT, PQA Labs). All code for QAgent was written during the build window. Dependencies and licenses: [NOTICE.md](NOTICE.md).

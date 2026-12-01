@@ -5,6 +5,8 @@
 Built for Aevum Builder Challenge #1 · tUSD8 · Track: Native AI Assistants (and Decentralized Payments)
 
 > Work in progress. Build window: Nov 16 – Dec 11, 2026.
+>
+> **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence. **Security:** [SECURITY.md](SECURITY.md) covers threats, controls, our review findings and the tests.
 
 ## The problem
 
