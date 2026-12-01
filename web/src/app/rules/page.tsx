@@ -45,6 +45,7 @@ export default function RulesPage() {
             </div>
           </div>
           <Lines isOwner={isOwner} free={v.free} />
+          <AgentLines isOwner={isOwner} />
         </>
       )}
     </main>
@@ -305,20 +306,26 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
           </thead>
           <tbody>
             {merchants.map((m, i) => {
-              const l = reads.data?.[i]?.result as readonly [Address, bigint, bigint, bigint] | undefined;
+              const l = reads.data?.[i]?.result as readonly [Address, bigint, bigint, bigint, bigint, boolean] | undefined;
               if (!l || l[2] === 0n) return null;
-              const [iss, exp, lim, red] = l;
+              const [iss, exp, lim, red, id, byAgent] = l;
               const ended = Number(exp) < now;
               return (
                 <tr key={m}>
-                  <td className="mono">{short(m)}</td>
+                  <td>
+                    <span className="mono">{short(m)}</span>
+                    <div className="faint">
+                      line #{id.toString()}
+                      {byAgent ? " · opened by agent" : ""}
+                    </div>
+                  </td>
                   <td className="mono">{short(iss)}</td>
                   <td className="num">
                     {fmt(red)} / {fmt(lim)}
                   </td>
                   <td>{ended ? <span className="status bad">ended</span> : new Date(Number(exp) * 1000).toLocaleString()}</td>
                   <td>
-                    {isOwner && ended && (
+                    {ended && (
                       <button type="button" className="btn small ghost" disabled={Boolean(act.busy)} onClick={() => act.send(`close${m}`, "closeLine", [m])}>
                         Close &amp; release
                       </button>
@@ -374,6 +381,128 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
           >
             {act.busy === "line" ? "Confirm in your wallet…" : "Open line"}
           </button>
+        </div>
+      )}
+      {act.error && <p className="err">{act.error}</p>}
+    </div>
+  );
+}
+
+function AgentLines({ isOwner }: { isOwner: boolean }) {
+  const v = useVault();
+  const act = useVaultAction();
+  const merchants = useVaultEvents("MerchantSet");
+  const issuers = useVaultEvents("IssuerSet");
+  const pol = useReadContracts({
+    contracts: [
+      { address: v.vault!, abi: qagentVaultAbi, functionName: "linePolicy", chainId: v.chainId },
+      { address: v.vault!, abi: qagentVaultAbi, functionName: "agentReserved", chainId: v.chainId },
+    ],
+    query: { enabled: Boolean(v.vault), refetchInterval: 15_000 },
+  });
+  const policy = pol.data?.[0]?.result as readonly [bigint, bigint, bigint] | undefined;
+  const agentReserved = pol.data?.[1]?.result as bigint | undefined;
+  const [maxLine, setMaxLine] = useState("");
+  const [maxTotal, setMaxTotal] = useState("");
+  const [days, setDays] = useState("");
+  const [addr, setAddr] = useState("");
+
+  const latest = (evs: typeof merchants.data, key: "merchant" | "issuer") => {
+    const m = new Map<string, boolean>();
+    for (const e of evs ?? []) m.set((e.args[key] as string).toLowerCase(), e.args.allowed as boolean);
+    return [...m.entries()].filter(([, ok]) => ok).map(([a]) => a);
+  };
+  const okMerchants = latest(merchants.data, "merchant");
+  const okIssuers = latest(issuers.data, "issuer");
+  const enabled = policy && policy[0] > 0n && policy[1] > 0n && policy[2] > 0n;
+
+  return (
+    <div className="card">
+      <h2>Agent as line manager</h2>
+      <p className="sub">
+        Let the agent open and top up voucher lines by itself, but only for merchants and rider keys you approve here, within these limits.
+        Pausing stops it. If you top up one of its lines yourself, that line becomes yours.
+      </p>
+      <dl className="kv">
+        <dt>Status</dt>
+        <dd>{enabled ? <span className="status ok">allowed</span> : <span className="status">off</span>}</dd>
+        <dt>Max per line</dt>
+        <dd>{fmt(policy?.[0])} tUSD8</dd>
+        <dt>Max the agent keeps reserved</dt>
+        <dd>
+          {fmt(agentReserved)} / {fmt(policy?.[1])} tUSD8
+        </dd>
+        <dt>Longest line</dt>
+        <dd>{policy ? `${(Number(policy[2]) / 86400).toFixed(1)} days` : "—"}</dd>
+        <dt>Approved merchants</dt>
+        <dd>{okMerchants.length ? okMerchants.map((a) => short(a as Address)).join(", ") : "none"}</dd>
+        <dt>Approved rider keys</dt>
+        <dd>{okIssuers.length ? okIssuers.map((a) => short(a as Address)).join(", ") : "none"}</dd>
+      </dl>
+      {isOwner && (
+        <div className="form" style={{ marginTop: 16 }}>
+          <div className="form-row">
+            <label>
+              Max per line
+              <input className="field" value={maxLine} onChange={(e) => setMaxLine(e.target.value)} inputMode="decimal" placeholder="tUSD8" />
+            </label>
+            <label>
+              Max reserved in total
+              <input className="field" value={maxTotal} onChange={(e) => setMaxTotal(e.target.value)} inputMode="decimal" placeholder="tUSD8" />
+            </label>
+            <label>
+              Longest line (days)
+              <input className="field" value={days} onChange={(e) => setDays(e.target.value)} inputMode="decimal" />
+            </label>
+          </div>
+          <div className="row" style={{ gap: 10 }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={Boolean(act.busy) || !Number(maxLine) || !Number(maxTotal) || !Number(days)}
+              onClick={() =>
+                act.send("lp", "setLinePolicy", [
+                  { maxPerLine: toUnits(maxLine), maxAgentReserved: toUnits(maxTotal), maxDuration: BigInt(Math.round(Number(days) * 86400)) },
+                ])
+              }
+            >
+              {act.busy === "lp" ? "Confirm in your wallet…" : "Save limits"}
+            </button>
+            {enabled && (
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={Boolean(act.busy)}
+                onClick={() => act.send("lpoff", "setLinePolicy", [{ maxPerLine: 0n, maxAgentReserved: 0n, maxDuration: 0n }])}
+              >
+                Turn off
+              </button>
+            )}
+          </div>
+          <label>
+            Merchant or rider key address
+            <input className="field" value={addr} onChange={(e) => setAddr(e.target.value.trim())} placeholder="0x…" />
+          </label>
+          <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+            {(
+              [
+                ["m+", "setMerchant", true, "Approve merchant"],
+                ["m-", "setMerchant", false, "Remove merchant"],
+                ["i+", "setIssuer", true, "Approve rider key"],
+                ["i-", "setIssuer", false, "Remove rider key"],
+              ] as const
+            ).map(([k, fn, on, label]) => (
+              <button
+                key={k}
+                type="button"
+                className={`btn small ${on ? "secondary" : "ghost"}`}
+                disabled={!isAddress(addr) || Boolean(act.busy)}
+                onClick={() => act.send(k, fn, [addr, on])}
+              >
+                {act.busy === k ? "Confirm…" : label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {act.error && <p className="err">{act.error}</p>}

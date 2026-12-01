@@ -161,8 +161,18 @@ contract QAgentVaultTest is Test {
         vault.openLine(merchant, issuer, limit, uint64(block.timestamp + 7 days));
     }
 
+    function _lineId(address m) internal view returns (uint64 id) {
+        (,,,, id,) = vault.lines(m);
+    }
+
     function _voucher(uint256 amount, bytes32 id) internal view returns (QAgentVault.Voucher memory v, bytes memory sig) {
-        v = QAgentVault.Voucher({merchant: merchant, amount: amount, voucherId: id, issuedAt: uint64(block.timestamp)});
+        v = QAgentVault.Voucher({
+            merchant: merchant,
+            amount: amount,
+            voucherId: id,
+            issuedAt: uint64(block.timestamp),
+            lineId: _lineId(merchant)
+        });
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(issuerKey, vault.voucherDigest(v));
         sig = abi.encodePacked(r, s, vv);
     }
@@ -212,7 +222,8 @@ contract QAgentVaultTest is Test {
     function test_wrongIssuerRefused() public {
         _openLine(uint128(100 * ONE));
         (, uint256 otherKey) = makeAddrAndKey("thief");
-        QAgentVault.Voucher memory v = QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "x", issuedAt: 1});
+        QAgentVault.Voucher memory v =
+            QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "x", issuedAt: 1, lineId: _lineId(merchant)});
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(otherKey, vault.voucherDigest(v));
         vm.expectRevert();
         vault.redeem(v, abi.encodePacked(r, s, vv));
@@ -295,5 +306,199 @@ contract QAgentVaultTest is Test {
         assertLe(paid, 100 * ONE);
         assertEq(token.balanceOf(merchant), paid);
         assertEq(vault.reserved(), 100 * ONE - paid);
+    }
+
+    // ─── review fixes ───────────────────────────────────────────────────
+
+    function test_oldVoucherCannotDrainNewLine() public {
+        _openLine(uint128(100 * ONE));
+        (QAgentVault.Voucher memory old, bytes memory oldSig) = _voucher(30 * ONE, "old");
+        vm.warp(block.timestamp + 7 days + 1);
+        vault.closeLine(merchant);
+        _openLine(uint128(50 * ONE));
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.WrongLine.selector, uint64(1), uint64(2)));
+        vault.redeem(old, oldSig);
+        assertEq(token.balanceOf(merchant), 0);
+    }
+
+    function test_lineCannotPayTheVaultOrToken() public {
+        vm.startPrank(owner);
+        vm.expectRevert(QAgentVault.BadMerchant.selector);
+        vault.openLine(address(vault), issuer, uint128(ONE), uint64(block.timestamp + 1 days));
+        vm.expectRevert(QAgentVault.BadMerchant.selector);
+        vault.openLine(address(token), issuer, uint128(ONE), uint64(block.timestamp + 1 days));
+        vm.stopPrank();
+    }
+
+    function test_twoStepOwnership() public {
+        address next = makeAddr("next");
+        vm.prank(owner);
+        vault.proposeOwner(next);
+        assertEq(vault.owner(), owner); // nothing changes yet
+        vm.prank(stranger);
+        vm.expectRevert(QAgentVault.NotPendingOwner.selector);
+        vault.acceptOwner();
+        vm.prank(next);
+        vault.acceptOwner();
+        assertEq(vault.owner(), next);
+        assertEq(vault.pendingOwner(), address(0));
+    }
+
+    function test_approvalLapsesAfterTtl() public {
+        vm.prank(agent);
+        vault.pay(supplier, SUPPLIER_NAME, 250 * ONE, "BIG");
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.RequestExpired.selector, 0));
+        vault.approve(0);
+        vm.prank(owner);
+        vault.reject(0); // can still be cleaned up
+    }
+
+    function test_anyoneCanCloseAnEndedLine() public {
+        _openLine(uint128(100 * ONE));
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.LineActive.selector, merchant));
+        vault.closeLine(merchant);
+        vm.warp(block.timestamp + 7 days + 1);
+        vm.prank(stranger);
+        vault.closeLine(merchant);
+        assertEq(vault.reserved(), 0);
+        assertEq(token.balanceOf(stranger), 0); // the money went back to the vault, not to the caller
+        assertEq(vault.free(), 1_000 * ONE);
+    }
+
+    // ─── the agent as line manager ──────────────────────────────────────
+
+    function _allowAgentLines() internal {
+        vm.startPrank(owner);
+        vault.setLinePolicy(
+            QAgentVault.LinePolicy({maxPerLine: uint128(50 * ONE), maxAgentReserved: uint128(80 * ONE), maxDuration: 3 days})
+        );
+        vault.setMerchant(merchant, true);
+        vault.setIssuer(issuer, true);
+        vm.stopPrank();
+    }
+
+    function test_agentCannotOpenLinesByDefault() public {
+        vm.startPrank(owner);
+        vault.setMerchant(merchant, true);
+        vault.setIssuer(issuer, true);
+        vm.stopPrank();
+        vm.prank(agent);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverAgentLineLimit.selector, 10 * ONE, 0));
+        vault.openLine(merchant, issuer, uint128(10 * ONE), uint64(block.timestamp + 1 days));
+    }
+
+    function test_agentOpensLineWithinPolicy() public {
+        _allowAgentLines();
+        vm.prank(agent);
+        uint64 id = vault.openLine(merchant, issuer, uint128(40 * ONE), uint64(block.timestamp + 2 days));
+        assertEq(id, 1);
+        assertEq(vault.agentReserved(), 40 * ONE);
+        assertEq(vault.reserved(), 40 * ONE);
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(15 * ONE, "a");
+        vault.redeem(v, sig);
+        assertEq(vault.agentReserved(), 25 * ONE);
+        assertEq(token.balanceOf(merchant), 15 * ONE);
+    }
+
+    function test_agentLineRules() public {
+        _allowAgentLines();
+        address other = makeAddr("other-shop");
+        uint64 soon = uint64(block.timestamp + 1 days);
+        vm.startPrank(agent);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.MerchantNotApproved.selector, other));
+        vault.openLine(other, issuer, uint128(ONE), soon);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.IssuerNotApproved.selector, stranger));
+        vault.openLine(merchant, stranger, uint128(ONE), soon);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverAgentLineLimit.selector, 51 * ONE, 50 * ONE));
+        vault.openLine(merchant, issuer, uint128(51 * ONE), soon);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                QAgentVault.LineTooLong.selector, uint64(block.timestamp + 4 days), uint64(block.timestamp + 3 days)
+            )
+        );
+        vault.openLine(merchant, issuer, uint128(ONE), uint64(block.timestamp + 4 days));
+        vm.stopPrank();
+    }
+
+    function test_agentReserveBudgetAcrossLines() public {
+        _allowAgentLines();
+        address shop2 = makeAddr("shop-2");
+        vm.prank(owner);
+        vault.setMerchant(shop2, true);
+        uint64 end = uint64(block.timestamp + 2 days);
+        vm.startPrank(agent);
+        vault.openLine(merchant, issuer, uint128(50 * ONE), end);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverAgentReserve.selector, 90 * ONE, 80 * ONE));
+        vault.openLine(shop2, issuer, uint128(40 * ONE), end);
+        vault.openLine(shop2, issuer, uint128(30 * ONE), end);
+        vm.stopPrank();
+        assertEq(vault.agentReserved(), 80 * ONE);
+    }
+
+    function test_agentTopsUpOnlyItsOwnLines() public {
+        _allowAgentLines();
+        _openLine(uint128(20 * ONE)); // owner's line
+        vm.prank(agent);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.NotAgentLine.selector, merchant));
+        vault.extendLine(merchant, uint128(30 * ONE), uint64(block.timestamp + 7 days));
+
+        address shop2 = makeAddr("shop-2");
+        vm.prank(owner);
+        vault.setMerchant(shop2, true);
+        vm.startPrank(agent);
+        vault.openLine(shop2, issuer, uint128(20 * ONE), uint64(block.timestamp + 1 days));
+        vault.extendLine(shop2, uint128(45 * ONE), uint64(block.timestamp + 2 days));
+        vm.stopPrank();
+        assertEq(vault.agentReserved(), 45 * ONE);
+        assertEq(vault.reserved(), 65 * ONE);
+    }
+
+    function test_pauseStopsAgentLinesButNotRedemption() public {
+        _allowAgentLines();
+        vm.prank(agent);
+        vault.openLine(merchant, issuer, uint128(40 * ONE), uint64(block.timestamp + 2 days));
+        vm.prank(owner);
+        vault.setPaused(true);
+        vm.prank(agent);
+        vm.expectRevert(QAgentVault.Paused.selector);
+        vault.extendLine(merchant, uint128(45 * ONE), uint64(block.timestamp + 2 days));
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(10 * ONE, "p");
+        vault.redeem(v, sig);
+        assertEq(token.balanceOf(merchant), 10 * ONE);
+    }
+
+    function test_closingAgentLineReleasesAgentBudget() public {
+        _allowAgentLines();
+        vm.prank(agent);
+        vault.openLine(merchant, issuer, uint128(40 * ONE), uint64(block.timestamp + 1 days));
+        (QAgentVault.Voucher memory v, bytes memory sig) = _voucher(10 * ONE, "c");
+        vault.redeem(v, sig);
+        vm.warp(block.timestamp + 1 days + 1);
+        vault.closeLine(merchant);
+        assertEq(vault.agentReserved(), 0);
+        assertEq(vault.reserved(), 0);
+    }
+
+    function test_ownerTopUpTakesOverAgentLine() public {
+        _allowAgentLines();
+        vm.prank(agent);
+        vault.openLine(merchant, issuer, uint128(40 * ONE), uint64(block.timestamp + 1 days));
+        assertEq(vault.agentReserved(), 40 * ONE);
+        vm.prank(owner);
+        vault.extendLine(merchant, uint128(90 * ONE), uint64(block.timestamp + 1 days));
+        assertEq(vault.agentReserved(), 0); // now the owner's line, outside the agent's budget
+        assertEq(vault.reserved(), 90 * ONE);
+        vm.prank(agent);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.NotAgentLine.selector, merchant));
+        vault.extendLine(merchant, uint128(95 * ONE), uint64(block.timestamp + 1 days));
+    }
+
+    function test_strangerCannotManageLines() public {
+        vm.prank(stranger);
+        vm.expectRevert(QAgentVault.NotAgent.selector);
+        vault.openLine(merchant, issuer, uint128(ONE), uint64(block.timestamp + 1 days));
     }
 }

@@ -112,7 +112,9 @@ export function useVaultAction() {
 }
 
 /** Read every event of one kind from the vault (chunked: Aevum caps getLogs at 1,000 blocks). */
-export function useVaultEvents<N extends "PayeeSet" | "LineOpened" | "ApprovalRequested" | "VoucherRedeemed" | "Paid">(name: N) {
+export function useVaultEvents<
+  N extends "PayeeSet" | "LineOpened" | "ApprovalRequested" | "VoucherRedeemed" | "Paid" | "MerchantSet" | "IssuerSet",
+>(name: N) {
   const { net } = useNetwork();
   const client = usePublicClient({ chainId: net.chain.id }) as PublicClient | undefined;
   return useQuery({

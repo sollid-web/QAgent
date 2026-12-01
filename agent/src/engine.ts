@@ -17,7 +17,7 @@ import {
   type Hex,
   type PublicClient,
 } from "viem";
-import { payeeNameHash, qagentVaultAbi, REQUEST_STATUS } from "@aevum-kit/aevum";
+import { APPROVAL_TTL_SECONDS, payeeNameHash, qagentVaultAbi, REQUEST_STATUS } from "@aevum-kit/aevum";
 import { log, setStatus, type Database, type InvoiceRow } from "./db";
 import { payDigest, type Signer } from "./signer";
 
@@ -218,6 +218,9 @@ async function reconcile(deps: EngineDeps, result: TickResult) {
     } else if (status === "rejected") {
       await setStatus(db, now, inv.id, "rejected", { reason: "rejected by owner" });
       await log(db, now, "APPROVAL", `Owner rejected ${inv.ref}`, "", inv.id);
+    } else if (status === "pending" && now > Number(req.createdAt) + APPROVAL_TTL_SECONDS) {
+      await setStatus(db, now, inv.id, "rejected", { reason: "approval window passed (7 days)" });
+      await log(db, now, "APPROVAL", `${inv.ref} lapsed`, "Nobody approved it within 7 days, so the vault won't pay it.", inv.id);
     }
   }
 

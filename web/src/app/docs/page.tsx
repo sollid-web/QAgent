@@ -223,7 +223,8 @@ git clone --recursive ${repoUrl}.git
 cd QAgent
 make install
 
-# tests: 35 contract tests, 19 agent / signer / voucher tests
+# tests: 58 unit tests + 6 invariants (100% branch coverage of the vault),
+#        19 agent / signer / voucher tests
 cd contracts && forge test && cd ..
 cd agent && pnpm test && cd ..
 `}</Code>

@@ -13,6 +13,8 @@ import { fmt, store, toUnits, useVault } from "@/lib/qagent";
 const KEY = "qagent:rider:key";
 const ISSUED = "qagent:rider:issued";
 const MERCHANTS = "qagent:rider:merchants";
+/** Line ids per merchant, saved while online so the rider can still sign offline. */
+const LINES = "qagent:rider:lines";
 
 export default function RiderPage() {
   const { vault, chainId, net } = useVault();
@@ -47,8 +49,21 @@ export default function RiderPage() {
     chainId,
     query: { enabled: Boolean(vault && isAddress(merchant) && online) },
   });
-  const l = line.data as readonly [Address, bigint, bigint, bigint] | undefined;
+  const l = line.data as readonly [Address, bigint, bigint, bigint, bigint, boolean] | undefined;
   const lineForMe = l && l[2] > 0n && account && l[0].toLowerCase() === account.address.toLowerCase();
+  const [savedLines, setSavedLines] = useState<Record<string, number>>({});
+  useEffect(() => setSavedLines(store.get<Record<string, number>>(LINES, {})), []);
+  // Remember this merchant's line id whenever we can see it online.
+  useEffect(() => {
+    if (!lineForMe || !l || !isAddress(merchant)) return;
+    const key = getAddress(merchant).toLowerCase();
+    const id = Number(l[4]);
+    if (savedLines[key] === id) return;
+    const next = { ...savedLines, [key]: id };
+    store.set(LINES, next);
+    setSavedLines(next);
+  }, [lineForMe, l, merchant, savedLines]);
+  const lineId = isAddress(merchant) ? savedLines[getAddress(merchant).toLowerCase()] : undefined;
 
   function createKey() {
     const k = generatePrivateKey();
@@ -60,7 +75,8 @@ export default function RiderPage() {
     if (!account || !vault) return;
     setError(null);
     try {
-      const v = await signVoucher(account, { chainId, vault, merchant: getAddress(merchant), amount: toUnits(amount) });
+      if (!lineId) throw new Error("Go online once with this merchant entered, so this phone can save their line.");
+      const v = await signVoucher(account, { chainId, vault, merchant: getAddress(merchant), amount: toUnits(amount), lineId });
       const list = [v, ...issued].slice(0, 50);
       store.set(ISSUED, list);
       setIssued(list);
@@ -145,6 +161,13 @@ export default function RiderPage() {
                   Amount (tUSD8)
                   <input className="field" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.00" />
                 </label>
+                {isAddress(merchant) && !lineId && (
+                  <p className="err">
+                    {online
+                      ? "No line for this phone's key at this merchant yet."
+                      : "This phone hasn't saved this merchant's line. Go online once with the merchant entered."}
+                  </p>
+                )}
                 {online && isAddress(merchant) && l && (
                   <p className={lineForMe ? "faint" : "err"}>
                     {lineForMe
@@ -155,7 +178,7 @@ export default function RiderPage() {
                 <button
                   type="button"
                   className="btn big"
-                  disabled={!vault || !isAddress(merchant) || !(Number(amount) > 0)}
+                  disabled={!vault || !isAddress(merchant) || !lineId || !(Number(amount) > 0)}
                   onClick={sign}
                 >
                   Sign voucher

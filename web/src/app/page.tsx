@@ -1,6 +1,6 @@
 "use client";
 
-import { qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
+import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
@@ -168,13 +168,18 @@ function Approvals({ count, isOwner }: { count: bigint | undefined; isOwner: boo
     query: { enabled: Boolean(v.vault && ids.length), refetchInterval: 15_000 },
   });
   const pending = ids
-    .map((id, i) => ({ id, r: reqs.data?.[i]?.result as { payee: string; amount: bigint; status: number } | undefined }))
-    .filter((x) => x.r && REQUEST_STATUS[x.r.status] === "pending");
+    .map((id, i) => ({ id, r: reqs.data?.[i]?.result as { payee: string; amount: bigint; status: number; createdAt: bigint } | undefined }))
+    .filter(
+      (x) =>
+        x.r &&
+        REQUEST_STATUS[x.r.status] === "pending" &&
+        Number(x.r.createdAt) + APPROVAL_TTL_SECONDS > Math.floor(Date.now() / 1000),
+    );
 
   return (
     <div className="card">
       <h2>Waiting for your approval</h2>
-      <p className="sub">Agent payments above the approval threshold. Nothing moves until you approve.</p>
+      <p className="sub">Agent payments above the approval threshold. Nothing moves until you approve, and each lapses after 7 days.</p>
       {pending.length === 0 ? (
         <p className="faint">Nothing waiting.</p>
       ) : (
@@ -183,7 +188,9 @@ function Approvals({ count, isOwner }: { count: bigint | undefined; isOwner: boo
             <div key={id} className="row" style={{ alignItems: "center", justifyContent: "space-between", gap: 12 }}>
               <div>
                 <strong className="num">{fmt(r!.amount)} tUSD8</strong> <span className="muted">to {short(r!.payee)}</span>
-                <div className="faint">request #{id}</div>
+                <div className="faint">
+                  request #{id} · lapses in {Math.max(0, Math.ceil((Number(r!.createdAt) + APPROVAL_TTL_SECONDS - Date.now() / 1000) / 86400))}d
+                </div>
               </div>
               {isOwner && (
                 <div className="row" style={{ gap: 8 }}>

@@ -93,10 +93,11 @@ make dev                                   # http://localhost:3000
 ```bash
 cd contracts
 forge build
-forge test --match-contract QAgentVault -vv
+forge test --match-contract QAgentVault -vv     # unit, edge and invariant tests
+forge coverage --ir-minimum --report summary    # 100% branches on QAgentVault
 ```
 
-24 tests, including a fuzz test showing vouchers can never pay out more than their line. Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
+47 unit tests with **100% branch coverage** of `QAgentVault`, plus 6 invariants checked over 128,000 random calls each (reserved money is always backed and never spent or withdrawn, vouchers never overpay a line, the agent stays within its daily cap and reserve budget, an attacker never gains funds or a role). Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
 
 | Contract | Address on Aevum testnet |
 |---|---|

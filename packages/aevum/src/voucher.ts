@@ -21,6 +21,8 @@ export interface Voucher {
   amount: bigint;
   voucherId: Hex;
   issuedAt: number;
+  /** The line this voucher draws on (QAgentVault.lines(merchant).id). */
+  lineId: number;
   signature: Hex;
 }
 
@@ -30,6 +32,7 @@ export interface CachedLine {
   vault: Address;
   merchant: Address;
   issuer: Address;
+  lineId: number;
   limit: bigint;
   redeemed: bigint;
   expiresAt: number;
@@ -52,7 +55,7 @@ export const REDEEM_MARGIN_SECONDS = 6 * 3600;
 
 export async function signVoucher(
   issuer: LocalAccount,
-  args: { chainId: number; vault: Address; merchant: Address; amount: bigint; now?: number },
+  args: { chainId: number; vault: Address; merchant: Address; amount: bigint; lineId: number; now?: number },
 ): Promise<Voucher> {
   const issuedAt = args.now ?? Math.floor(Date.now() / 1000);
   const voucherId = randomId();
@@ -60,9 +63,9 @@ export async function signVoucher(
     domain: voucherDomain(args.chainId, args.vault),
     types: voucherTypes,
     primaryType: "Voucher",
-    message: { merchant: args.merchant, amount: args.amount, voucherId, issuedAt: BigInt(issuedAt) },
+    message: { merchant: args.merchant, amount: args.amount, voucherId, issuedAt: BigInt(issuedAt), lineId: BigInt(args.lineId) },
   });
-  return { chainId: args.chainId, vault: args.vault, merchant: args.merchant, amount: args.amount, voucherId, issuedAt, signature };
+  return { chainId: args.chainId, vault: args.vault, merchant: args.merchant, amount: args.amount, voucherId, issuedAt, lineId: args.lineId, signature };
 }
 
 function b64url(s: string): string {
@@ -78,7 +81,7 @@ export function encodeVoucher(v: Voucher): string {
   return (
     PREFIX +
     b64url(
-      JSON.stringify({ c: v.chainId, v: v.vault, m: v.merchant, a: v.amount.toString(), i: v.voucherId, t: v.issuedAt, s: v.signature }),
+      JSON.stringify({ c: v.chainId, v: v.vault, m: v.merchant, a: v.amount.toString(), i: v.voucherId, t: v.issuedAt, l: v.lineId, s: v.signature }),
     )
   );
 }
@@ -101,6 +104,7 @@ export function decodeVoucher(code: string): Voucher {
     typeof o.a === "string" && /^\d{1,30}$/.test(o.a) &&
     typeof o.i === "string" && isHex(o.i) && o.i.length === 66 &&
     typeof o.t === "number" &&
+    typeof o.l === "number" && Number.isSafeInteger(o.l) && o.l > 0 &&
     typeof o.s === "string" && isHex(o.s);
   if (!ok) throw new VoucherFormatError("The voucher is damaged. Scan it again.");
   return {
@@ -110,6 +114,7 @@ export function decodeVoucher(code: string): Voucher {
     amount: BigInt(o.a as string),
     voucherId: o.i as Hex,
     issuedAt: o.t as number,
+    lineId: o.l as number,
     signature: o.s as Hex,
   };
 }
@@ -119,7 +124,7 @@ export async function voucherSigner(v: Voucher): Promise<Address> {
     domain: voucherDomain(v.chainId, v.vault),
     types: voucherTypes,
     primaryType: "Voucher",
-    message: { merchant: v.merchant, amount: v.amount, voucherId: v.voucherId, issuedAt: BigInt(v.issuedAt) },
+    message: { merchant: v.merchant, amount: v.amount, voucherId: v.voucherId, issuedAt: BigInt(v.issuedAt), lineId: BigInt(v.lineId) },
     signature: v.signature,
   });
 }
@@ -149,6 +154,9 @@ export async function checkVoucherOffline(
     return { ok: false, reason: "This voucher is for a different vault or network." };
   }
   if (getAddress(v.merchant) !== getAddress(line.merchant)) return { ok: false, reason: "This voucher pays a different merchant." };
+  if (v.lineId !== line.lineId) {
+    return { ok: false, reason: "This voucher is for an older or newer credit line. Ask the rider to sync, or sync yours online." };
+  }
   if (v.amount <= 0n) return { ok: false, reason: "The amount is zero." };
   if (now > line.expiresAt - REDEEM_MARGIN_SECONDS) {
     return { ok: false, reason: "The credit line ends too soon to redeem this voucher safely." };
@@ -172,7 +180,7 @@ export async function checkVoucherOffline(
 /** Arguments for QAgentVault.redeem(). */
 export function redeemArgs(v: Voucher) {
   return [
-    { merchant: v.merchant, amount: v.amount, voucherId: v.voucherId, issuedAt: BigInt(v.issuedAt) },
+    { merchant: v.merchant, amount: v.amount, voucherId: v.voucherId, issuedAt: BigInt(v.issuedAt), lineId: BigInt(v.lineId) },
     v.signature,
   ] as const;
 }

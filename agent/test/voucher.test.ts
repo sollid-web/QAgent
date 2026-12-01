@@ -19,11 +19,11 @@ const merchant = addr(KEYS.supplier);
 const vault = "0x1111111111111111111111111111111111111111" as const;
 const NOW = 1_800_000_000;
 const line: CachedLine = {
-  chainId: 44005, vault, merchant, issuer: rider.address,
+  chainId: 44005, vault, merchant, issuer: rider.address, lineId: 1,
   limit: 100_000_000n, redeemed: 20_000_000n, expiresAt: NOW + 7 * 86400, fetchedAt: NOW,
 };
-const sign = (amount: bigint, over: Partial<{ merchant: `0x${string}`; vault: `0x${string}` }> = {}) =>
-  signVoucher(rider, { chainId: 44005, vault: over.vault ?? vault, merchant: over.merchant ?? merchant, amount, now: NOW });
+const sign = (amount: bigint, over: Partial<{ merchant: `0x${string}`; vault: `0x${string}`; lineId: number }> = {}) =>
+  signVoucher(rider, { chainId: 44005, vault: over.vault ?? vault, merchant: over.merchant ?? merchant, amount, lineId: over.lineId ?? 1, now: NOW });
 
 describe("offline vouchers", () => {
   it("round-trips through its text form", async () => {
@@ -53,11 +53,12 @@ describe("offline vouchers", () => {
     assert.match(await reason(await sign(1n, { merchant: addr(KEYS.attacker) })), /different merchant/);
     assert.match(await reason(await sign(1n, { vault: "0x2222222222222222222222222222222222222222" })), /different vault/);
     const thief = privateKeyToAccount(generatePrivateKey());
-    const forged = await signVoucher(thief, { chainId: 44005, vault, merchant, amount: 1n, now: NOW });
+    const forged = await signVoucher(thief, { chainId: 44005, vault, merchant, amount: 1n, lineId: 1, now: NOW });
     assert.match(await reason(forged), /wasn't signed by the rider/);
     const tampered = { ...(await sign(1_000_000n)), amount: 9_000_000n };
     assert.match(await reason(tampered), /wasn't signed by the rider|invalid/);
     assert.match(await reason(await sign(1n), [], null), /No credit line/);
+    assert.match(await reason(await sign(1n, { lineId: 2 }), []), /older or newer credit line/);
     assert.match(await reason(await sign(1n), [], line, line.expiresAt - 60), /ends too soon/);
   });
 });
@@ -75,7 +76,7 @@ describe("offline vouchers settle on-chain", () => {
     const h = await owner.writeContract({ address: realVault, abi: qagentVaultAbi, functionName: "openLine", args: [merchant, rider.address, 100_000_000n, expires] });
     await c.public.waitForTransactionReceipt({ hash: h });
 
-    const v = await signVoucher(rider, { chainId: 31337, vault: realVault, merchant, amount: 25_000_000n });
+    const v = await signVoucher(rider, { chainId: 31337, vault: realVault, merchant, amount: 25_000_000n, lineId: 1 });
     const decoded = decodeVoucher(encodeVoucher(v));
     const relayer = c.wallet(KEYS.attacker); // anyone can submit; money still goes to the merchant
     const h2 = await relayer.writeContract({ address: realVault, abi: qagentVaultAbi, functionName: "redeem", args: redeemArgs(decoded) });

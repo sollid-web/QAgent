@@ -68,12 +68,12 @@ export default function MerchantPage() {
     setSyncError(null);
     try {
       const merchant = getAddress(me);
-      const [issuer, expiresAt, limit, redeemed] = (await client.readContract({
+      const [issuer, expiresAt, limit, redeemed, id] = (await client.readContract({
         address: vault,
         abi: qagentVaultAbi,
         functionName: "lines",
         args: [merchant],
-      })) as readonly [Address, bigint, bigint, bigint];
+      })) as readonly [Address, bigint, bigint, bigint, bigint, boolean];
       store.set(ME, merchant);
       if (limit === 0n) {
         setLine(undefined);
@@ -81,7 +81,17 @@ export default function MerchantPage() {
         setSyncError("No credit line for this address yet. Ask the business to open one.");
         return;
       }
-      const l: CachedLine = { chainId, vault, merchant, issuer, limit, redeemed, expiresAt: Number(expiresAt), fetchedAt: Math.floor(Date.now() / 1000) };
+      const l: CachedLine = {
+        chainId,
+        vault,
+        merchant,
+        issuer,
+        lineId: Number(id),
+        limit,
+        redeemed,
+        expiresAt: Number(expiresAt),
+        fetchedAt: Math.floor(Date.now() / 1000),
+      };
       setLine(l);
       store.set(lineKey(chainId, vault), l);
 
@@ -235,6 +245,8 @@ export default function MerchantPage() {
                 <dd>{fmt(pendingTotal)} tUSD8</dd>
                 <dt>Vouchers from</dt>
                 <dd>{short(line.issuer)}</dd>
+                <dt>Line</dt>
+                <dd>#{line.lineId}</dd>
                 <dt>Redeem before</dt>
                 <dd style={redeemBy < now ? { color: "var(--bad)" } : undefined}>{new Date(redeemBy * 1000).toLocaleString()}</dd>
                 <dt>Saved</dt>

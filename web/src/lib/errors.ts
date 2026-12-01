@@ -26,6 +26,16 @@ export function explain(error: unknown): string {
         OverLine: "This voucher would go over the line's limit.",
         NotPending: "This request was already approved or rejected.",
         UnknownPayee: "That payee isn't registered or was removed.",
+        RequestExpired: "This payment waited more than 7 days for approval, so it lapsed.",
+        WrongLine: "This voucher is for an older or newer credit line, so it can't be redeemed on this one.",
+        BadMerchant: "A line can't pay the vault itself or the token contract.",
+        NotPendingOwner: "Only the proposed new owner can accept ownership.",
+        MerchantNotApproved: "The agent can only open lines for merchants you approved.",
+        IssuerNotApproved: "The agent can only bind lines to rider keys you approved.",
+        OverAgentLineLimit: "That's more than the agent may put on one line.",
+        OverAgentReserve: "That would take the agent over the total it may keep reserved.",
+        LineTooLong: "That's longer than the agent may make a line last.",
+        NotAgentLine: "The agent can only top up lines it opened.",
       };
       if (name && vaultErrors[name]) return vaultErrors[name];
       const reason = revert.reason ?? "";
