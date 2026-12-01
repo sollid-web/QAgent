@@ -9,7 +9,7 @@ compatibility_flags = ["nodejs_compat"]
 RPC_URL = "https://rpc-test.qday.info"
 CHAIN_ID = "44005"
 EXPLORER_URL = "https://explorer-test.qday.info"
-VAULT_ADDRESS = "0x0000000000000000000000000000000000000000" # set after deploying QAgentVault
+VAULT_ADDRESS = "0xC41f8D75a47CDf2197e6909F05ec79d59561382b"
 SIGNER_URL = "https://qagent-signer.example.workers.dev"   # set after deploying the signer
 AI_MODEL = "claude-haiku-5-5"
 

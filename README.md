@@ -100,7 +100,7 @@ forge test --match-contract QAgentVault -vv
 
 | Contract | Address on Aevum testnet |
 |---|---|
-| QAgentVault | _not deployed yet_ (`make deploy-vault-aevum ACCOUNT=<keystore> AGENT=<agent address>`) |
+| QAgentVault | [`0xC41f8D75a47CDf2197e6909F05ec79d59561382b`](https://explorer-test.qday.info/address/0xC41f8D75a47CDf2197e6909F05ec79d59561382b) (deploy tx [`0xafd0…5f90`](https://explorer-test.qday.info/tx/0xafd06eaa23a07c411a5cb2e7c98a9caa3ded5f2d08ccb8bd078ae1dffa2b5f90), block 4616341) |
 | tUSD8 | `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
 ## Credits
