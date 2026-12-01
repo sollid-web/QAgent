@@ -63,6 +63,17 @@ deploy-aevum: ## Deploy Checkout to Aevum testnet. Needs ACCOUNT=<keystore name>
 	@test -n "$(ACCOUNT)" || (echo "Set ACCOUNT=<name>. Create one with: cast wallet import <name> --interactive" && exit 1)
 	cd contracts && forge script script/Deploy.s.sol --rpc-url $(AEVUM_RPC) --broadcast --legacy --account $(ACCOUNT)
 
+deploy-vault-local: ## Deploy MockUSD8 + QAgentVault to `make anvil` (owner: anvil account 0)
+	cd contracts && forge script script/DeployVault.s.sol --rpc-url $(LOCAL_RPC) --broadcast --unlocked --sender $(ANVIL_0)
+
+deploy-vault-fork: ## Deploy QAgentVault (real tUSD8) to `make fork` (owner: anvil account 0)
+	@test "$$(cast chain-id --rpc-url $(FORK_RPC))" = "$(FORK_CHAIN)" || (echo "This only works on 'make fork'." && exit 1)
+	cd contracts && OWNER=$${OWNER:-$(ANVIL_0)} forge script script/DeployVault.s.sol --rpc-url $(FORK_RPC) --broadcast --unlocked --sender $(ANVIL_0)
+
+deploy-vault-aevum: ## Deploy QAgentVault to Aevum testnet. Needs ACCOUNT=<keystore>; optional AGENT=0x…
+	@test -n "$(ACCOUNT)" || (echo "Set ACCOUNT=<name>. Create one with: cast wallet import <name> --interactive" && exit 1)
+	cd contracts && forge script script/DeployVault.s.sol --rpc-url $(AEVUM_RPC) --broadcast --legacy --account $(ACCOUNT)
+
 mint: ## `make anvil` only: mint AMOUNT MockUSD8 to TO. Needs CHECKOUT=<address>
 	@test -n "$(TO)" -a -n "$(CHECKOUT)" || (echo "Usage: make mint TO=0x... CHECKOUT=0x... [AMOUNT=100]" && exit 1)
 	cast send $$(cast call $(CHECKOUT) "token()(address)" --rpc-url $(LOCAL_RPC)) "mint(address,uint256)" $(TO) $$(cast parse-units $(AMOUNT) 6) \

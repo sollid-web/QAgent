@@ -1,0 +1,382 @@
+"use client";
+
+import { normalizePayeeName, payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
+import { useState } from "react";
+import { isAddress, type Address } from "viem";
+import { useReadContracts } from "wagmi";
+import { short } from "@/lib/order";
+import { fmt, toUnits, useIsOwner, useVault, useVaultAction, useVaultEvents } from "@/lib/qagent";
+
+export default function RulesPage() {
+  const v = useVault();
+  const isOwner = useIsOwner(v.owner);
+
+  return (
+    <main className="shell">
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">Owner · on-chain rules</p>
+          <h1>Rules</h1>
+          <p className="lede">
+            Who the agent may pay, how much, and which merchants can take offline vouchers. Every change is a transaction from the owner
+            wallet, so it&apos;s public and can&apos;t be changed by the agent.
+          </p>
+        </div>
+      </div>
+      {!v.vault ? (
+        <p className="faint">No vault configured on this network.</p>
+      ) : (
+        <>
+          {!isOwner && (
+            <div className="card info">
+              <p>
+                Read-only. Connect the owner wallet ({v.owner ? short(v.owner) : "…"}) on {v.net.label} to make changes.
+              </p>
+            </div>
+          )}
+          <div className="grid-2">
+            <div className="stack">
+              <Payees isOwner={isOwner} />
+              <Fund vault={v.vault} free={v.free} />
+            </div>
+            <div className="stack">
+              <PolicyForm isOwner={isOwner} current={v.policy} />
+              <Agents isOwner={isOwner} />
+            </div>
+          </div>
+          <Lines isOwner={isOwner} free={v.free} />
+        </>
+      )}
+    </main>
+  );
+}
+
+function Payees({ isOwner }: { isOwner: boolean }) {
+  const v = useVault();
+  const act = useVaultAction();
+  const events = useVaultEvents("PayeeSet");
+  const [addr, setAddr] = useState("");
+  const [name, setName] = useState("");
+  const [cap, setCap] = useState("");
+
+  // Latest registration per address wins.
+  const latest = new Map<string, { payee: Address; nameHash: string; dailyCap: bigint; active: boolean }>();
+  for (const e of events.data ?? []) {
+    const a = e.args as { payee: Address; nameHash: string; dailyCap: bigint; active: boolean };
+    latest.set(a.payee.toLowerCase(), a);
+  }
+  const names: Record<string, string> = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(`qagent:names:${v.chainId}`) ?? "{}");
+    } catch {
+      return {};
+    }
+  })();
+
+  async function add() {
+    const ok = await act.send("payee", "setPayee", [addr, payeeNameHash(name), toUnits(cap || "0"), true]);
+    if (ok) {
+      try {
+        localStorage.setItem(`qagent:names:${v.chainId}`, JSON.stringify({ ...names, [payeeNameHash(name)]: normalizePayeeName(name) }));
+      } catch {
+        /* ignore */
+      }
+      setAddr("");
+      setName("");
+      setCap("");
+    }
+  }
+
+  return (
+    <div className="card">
+      <h2>Payees</h2>
+      <p className="sub">
+        The agent can only pay these addresses, and only when the name on the invoice matches the name registered here (Confirmation of
+        Payee). Only a hash of the name goes on-chain.
+      </p>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Address</th>
+              <th>Name</th>
+              <th style={{ textAlign: "right" }}>Daily cap</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {[...latest.values()].map((p) => (
+              <tr key={p.payee}>
+                <td className="mono">{short(p.payee)}</td>
+                <td>{names[p.nameHash] ?? <span className="faint mono">{short(p.nameHash)}</span>}</td>
+                <td className="num">{p.dailyCap ? fmt(p.dailyCap, 0) : "—"}</td>
+                <td>
+                  {p.active ? (
+                    isOwner && (
+                      <button
+                        type="button"
+                        className="btn small ghost"
+                        disabled={Boolean(act.busy)}
+                        onClick={() => act.send(`off${p.payee}`, "setPayee", [p.payee, p.nameHash, p.dailyCap, false])}
+                      >
+                        Remove
+                      </button>
+                    )
+                  ) : (
+                    <span className="status bad">removed</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {latest.size === 0 && (
+              <tr>
+                <td colSpan={4} className="faint">
+                  {events.isLoading ? "Loading…" : "No payees yet."}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {isOwner && (
+        <div className="form" style={{ marginTop: 16 }}>
+          <label>
+            Wallet address
+            <input className="field" value={addr} onChange={(e) => setAddr(e.target.value.trim())} placeholder="0x…" />
+          </label>
+          <div className="form-row">
+            <label>
+              Legal name, as on their invoices
+              <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Adebayo Foods Ltd" />
+            </label>
+            <label>
+              Daily cap (optional)
+              <input className="field" value={cap} onChange={(e) => setCap(e.target.value)} placeholder="tUSD8" inputMode="decimal" />
+            </label>
+          </div>
+          <button type="button" className="btn" disabled={!isAddress(addr) || !name.trim() || Boolean(act.busy)} onClick={add}>
+            {act.busy === "payee" ? "Confirm in your wallet…" : "Register payee"}
+          </button>
+        </div>
+      )}
+      {act.error && <p className="err">{act.error}</p>}
+    </div>
+  );
+}
+
+function PolicyForm({ isOwner, current }: { isOwner: boolean; current: ReturnType<typeof useVault>["policy"] }) {
+  const act = useVaultAction();
+  const [max, setMax] = useState("");
+  const [daily, setDaily] = useState("");
+  const [threshold, setThreshold] = useState("");
+  const val = (s: string, cur: bigint | undefined) => (s.trim() ? toUnits(s) : (cur ?? 0n));
+  return (
+    <div className="card">
+      <h2>Spending limits</h2>
+      <p className="sub">Leave a field empty to keep its current value.</p>
+      <div className="form">
+        <div className="form-row">
+          <label>
+            Max per payment
+            <input className="field" value={max} onChange={(e) => setMax(e.target.value)} placeholder={fmt(current?.maxPerPayment)} inputMode="decimal" />
+          </label>
+          <label>
+            Daily cap
+            <input className="field" value={daily} onChange={(e) => setDaily(e.target.value)} placeholder={fmt(current?.dailyCap)} inputMode="decimal" />
+          </label>
+          <label>
+            Approval above
+            <input className="field" value={threshold} onChange={(e) => setThreshold(e.target.value)} placeholder={fmt(current?.approvalThreshold)} inputMode="decimal" />
+          </label>
+        </div>
+        {isOwner && (
+          <button
+            type="button"
+            className="btn"
+            disabled={Boolean(act.busy) || !(max || daily || threshold)}
+            onClick={async () => {
+              const ok = await act.send("policy", "setPolicy", [
+                {
+                  maxPerPayment: val(max, current?.maxPerPayment),
+                  dailyCap: val(daily, current?.dailyCap),
+                  approvalThreshold: val(threshold, current?.approvalThreshold),
+                },
+              ]);
+              if (ok) {
+                setMax("");
+                setDaily("");
+                setThreshold("");
+              }
+            }}
+          >
+            {act.busy === "policy" ? "Confirm in your wallet…" : "Save limits"}
+          </button>
+        )}
+        {act.error && <p className="err">{act.error}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Agents({ isOwner }: { isOwner: boolean }) {
+  const v = useVault();
+  const act = useVaultAction();
+  const [addr, setAddr] = useState("");
+  const check = useReadContracts({
+    contracts: isAddress(addr) ? [{ address: v.vault!, abi: qagentVaultAbi, functionName: "isAgent", args: [addr], chainId: v.chainId }] : [],
+    query: { enabled: isAddress(addr) },
+  });
+  const isAgent = check.data?.[0]?.result as boolean | undefined;
+  return (
+    <div className="card">
+      <h2>Agent key</h2>
+      <p className="sub">
+        The address the signer signs with (shown at <code>/api/health</code> on the daemon). It can only call <code>pay()</code>, inside
+        the limits.
+      </p>
+      <div className="form">
+        <input className="field" value={addr} onChange={(e) => setAddr(e.target.value.trim())} placeholder="0x… agent address" />
+        {isAgent !== undefined && <p className={isAgent ? "ok-text" : "faint"}>{isAgent ? "This address is an agent." : "Not an agent."}</p>}
+        {isOwner && isAddress(addr) && isAgent !== undefined && (
+          <button type="button" className={`btn ${isAgent ? "ghost" : ""}`} disabled={Boolean(act.busy)} onClick={() => act.send("agent", "setAgent", [addr, !isAgent])}>
+            {act.busy === "agent" ? "Confirm in your wallet…" : isAgent ? "Revoke agent" : "Allow as agent"}
+          </button>
+        )}
+        {act.error && <p className="err">{act.error}</p>}
+      </div>
+    </div>
+  );
+}
+
+function Fund({ vault, free }: { vault: Address; free: bigint | undefined }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="card">
+      <h2>Fund the vault</h2>
+      <p className="sub">Send tUSD8 to the vault&apos;s address from any wallet. Available to the agent now: {fmt(free)} tUSD8.</p>
+      <div className="row" style={{ alignItems: "center", gap: 10 }}>
+        <code style={{ overflowWrap: "anywhere" }}>{vault}</code>
+        <button
+          type="button"
+          className="btn small secondary"
+          onClick={() => {
+            navigator.clipboard.writeText(vault).then(() => setCopied(true));
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }) {
+  const v = useVault();
+  const act = useVaultAction();
+  const opened = useVaultEvents("LineOpened");
+  const merchants = [...new Set((opened.data ?? []).map((e) => (e.args.merchant as string).toLowerCase()))] as Address[];
+  const reads = useReadContracts({
+    contracts: merchants.map((m) => ({ address: v.vault!, abi: qagentVaultAbi, functionName: "lines", args: [m], chainId: v.chainId })),
+    query: { enabled: merchants.length > 0, refetchInterval: 15_000 },
+  });
+  const [merchant, setMerchant] = useState("");
+  const [issuer, setIssuer] = useState("");
+  const [limit, setLimit] = useState("");
+  const [days, setDays] = useState("7");
+  const now = Math.floor(Date.now() / 1000);
+
+  return (
+    <div className="card">
+      <h2>Offline voucher lines</h2>
+      <p className="sub">
+        Money set aside for one merchant, spendable only with vouchers from one rider&apos;s phone. It stays reserved until the line ends, so
+        the merchant can accept vouchers with no connection. Your risk is capped at the limit.
+      </p>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Merchant</th>
+              <th>Rider (issuer)</th>
+              <th style={{ textAlign: "right" }}>Redeemed / limit</th>
+              <th>Ends</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {merchants.map((m, i) => {
+              const l = reads.data?.[i]?.result as readonly [Address, bigint, bigint, bigint] | undefined;
+              if (!l || l[2] === 0n) return null;
+              const [iss, exp, lim, red] = l;
+              const ended = Number(exp) < now;
+              return (
+                <tr key={m}>
+                  <td className="mono">{short(m)}</td>
+                  <td className="mono">{short(iss)}</td>
+                  <td className="num">
+                    {fmt(red)} / {fmt(lim)}
+                  </td>
+                  <td>{ended ? <span className="status bad">ended</span> : new Date(Number(exp) * 1000).toLocaleString()}</td>
+                  <td>
+                    {isOwner && ended && (
+                      <button type="button" className="btn small ghost" disabled={Boolean(act.busy)} onClick={() => act.send(`close${m}`, "closeLine", [m])}>
+                        Close &amp; release
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {merchants.length === 0 && (
+              <tr>
+                <td colSpan={5} className="faint">
+                  {opened.isLoading ? "Loading…" : "No lines yet."}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {isOwner && (
+        <div className="form" style={{ marginTop: 16 }}>
+          <div className="form-row">
+            <label>
+              Merchant address
+              <input className="field" value={merchant} onChange={(e) => setMerchant(e.target.value.trim())} placeholder="0x… fuel station" />
+            </label>
+            <label>
+              Rider&apos;s voucher key
+              <input className="field" value={issuer} onChange={(e) => setIssuer(e.target.value.trim())} placeholder="0x… from the Rider page" />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>
+              Limit (tUSD8)
+              <input className="field" value={limit} onChange={(e) => setLimit(e.target.value)} inputMode="decimal" placeholder={`up to ${fmt(free)}`} />
+            </label>
+            <label>
+              Lasts (days)
+              <input className="field" value={days} onChange={(e) => setDays(e.target.value)} inputMode="numeric" />
+            </label>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            disabled={!isAddress(merchant) || !isAddress(issuer) || !Number(limit) || !Number(days) || Boolean(act.busy)}
+            onClick={async () => {
+              const ok = await act.send("line", "openLine", [merchant, issuer, toUnits(limit), BigInt(now + Math.round(Number(days) * 86400))]);
+              if (ok) {
+                setMerchant("");
+                setIssuer("");
+                setLimit("");
+              }
+            }}
+          >
+            {act.busy === "line" ? "Confirm in your wallet…" : "Open line"}
+          </button>
+        </div>
+      )}
+      {act.error && <p className="err">{act.error}</p>}
+    </div>
+  );
+}

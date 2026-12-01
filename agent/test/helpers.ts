@@ -50,11 +50,11 @@ export const anvilChain = defineChain({
   id: 31337,
   name: "anvil",
   nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
-  rpcUrls: { default: { http: ["http://127.0.0.1:8546"] } },
+  rpcUrls: { default: { http: [`http://127.0.0.1:${process.env.ANVIL_PORT ?? "8546"}`] } },
 });
 
 export async function startAnvil(): Promise<ChildProcess> {
-  const proc = spawn("anvil", ["--hardfork", "shanghai", "--port", "8546", "--silent"], { stdio: "ignore" });
+  const proc = spawn("anvil", ["--hardfork", "shanghai", "--port", process.env.ANVIL_PORT ?? "8546", "--silent"], { stdio: "ignore" });
   const pc = createPublicClient({ chain: anvilChain, transport: http() });
   for (let i = 0; i < 50; i++) {
     try {

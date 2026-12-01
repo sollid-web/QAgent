@@ -20,7 +20,7 @@ QAgent splits the problem in three layers:
 |---|---|
 | **Vault** (`contracts/src/QAgentVault.sol`) | A keyless account that holds the business's tUSD8. Money leaves only through rules the vault enforces itself. |
 | **Agent** (`agent/`) | A Cloudflare Worker that runs every minute. It reads invoices (with an AI model, or a strict parser), dry-runs each payment against the vault with `check()`, has a **separate signer Worker** sign it, broadcasts it and logs every decision. |
-| **Dashboard + merchant app** (coming) | The owner sets rules, approves large payments and hits pause. Merchants accept vouchers offline and redeem them when back online. |
+| **Web app** (`web/`) | **Dashboard**: vault balances, the agent's log and invoices, approvals and the pause switch. **Rules**: payees, limits, agent key and voucher lines. **Rider** and **Merchant**: sign and check vouchers with no connection (installable, cached by a service worker). |
 
 ### Online: agent payments with on-chain rules
 
@@ -67,6 +67,27 @@ pnpm test        # 15 tests, including a full run against a local chain
 
 Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file, then `pnpm deploy:signer` and `pnpm deploy`.
 
+## The web app
+
+| Page | Who | What |
+|---|---|---|
+| `/` Dashboard | owner | Balances (free vs reserved for vouchers), spent today, daemon heartbeat, approvals waiting, pause switch, invoices and the agent's decision log. Paste an invoice for the agent to read. |
+| `/rules` | owner | Register payees (Confirmation of Payee), set limits, allow the agent key, open and close voucher lines. |
+| `/rider` | rider's phone | Creates a voucher key on the phone, signs vouchers offline, shows them as a QR code. |
+| `/merchant` | merchant's phone | Saves its line while online; scans and checks vouchers offline; redeems them through `/api/redeem` (the app pays the gas) when back online. |
+
+The merchant's offline check: the signature is from the line's rider key, the voucher is for this merchant and vault, it hasn't been accepted before, the line doesn't end within 6 hours, and the amount fits in *limit − already paid − accepted but not yet redeemed*. If the rider also redeems vouchers the merchant never saw, those pay the merchant too, so the merchant always receives at least what it accepted.
+
+### Run everything locally
+
+```bash
+make install
+make anvil                                 # terminal 1: local chain
+make deploy-vault-local AGENT=0x7099…79C8  # prints the vault address (anvil account 1 as agent)
+cp web/.env.example web/.env.local         # NEXT_PUBLIC_NETWORKS=local, NEXT_PUBLIC_VAULT_LOCAL=<vault>
+make dev                                   # http://localhost:3000
+```
+
 ## Contracts
 
 ```bash
@@ -79,7 +100,7 @@ forge test --match-contract QAgentVault -vv
 
 | Contract | Address on Aevum testnet |
 |---|---|
-| QAgentVault | _not deployed yet_ |
+| QAgentVault | _not deployed yet_ (`make deploy-vault-aevum ACCOUNT=<keystore> AGENT=<agent address>`) |
 | tUSD8 | `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
 ## Credits

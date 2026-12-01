@@ -1,199 +1,372 @@
 "use client";
 
-import { links, TUSD8_ADDRESS, erc20Abi } from "@aevum-kit/aevum";
-import { formatEther, formatUnits } from "viem";
-import { useAccount, useBalance, useBytecode, useReadContract, useWatchAsset } from "wagmi";
-import { CheckIcon, CrossIcon, WarnIcon } from "@/components/Icons";
-import { useToken } from "@/components/useToken";
-import { useNetwork } from "@/lib/network";
+import { qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useReadContracts } from "wagmi";
+import { agentUrl } from "@/lib/env";
 import { short } from "@/lib/order";
+import {
+  ago,
+  fmt,
+  postInvoice,
+  useAgent,
+  useIsOwner,
+  useVault,
+  useVaultAction,
+  type AgentInvoice,
+  type AgentLog,
+  type AgentStatus,
+} from "@/lib/qagent";
 
-type Status = "ok" | "warn" | "bad" | "idle";
-interface Check {
-  title: string;
-  status: Status;
-  value: string;
-  detail: string;
-  action?: { label: string; href?: string; onClick?: () => void };
-}
+const SAMPLE = `Bill from: Adebayo Foods Ltd
+Invoice No: INV-1042
+Pay to: 0x…supplier wallet…
+Amount due: 42.50 tUSD8
+Due date: ${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}`;
 
-const DISCORD_FAUCET = "Verify in the QDay Discord, then run /faucet <your address> (1 tQDAY + 5 tUSD8, once). Docs › Get test tokens has the steps.";
+export default function Dashboard() {
+  const v = useVault();
+  const isOwner = useIsOwner(v.owner);
+  const act = useVaultAction();
+  const status = useAgent<AgentStatus>("/api/status");
 
-// Shown on a fork, where balances surprise people: they are the real testnet balances.
-const FORK_COPY = "Copied from Aevum testnet when the fork started. Spending it here doesn't touch the real testnet.";
-
-export default function SetupPage() {
-  const { net, select } = useNetwork();
-  const appChain = net.chain;
-  const chainMode = net.key;
-  const checkoutAddress = net.checkout;
-  const { address, isConnected, chainId, connector } = useAccount();
-  const onChain = isConnected && chainId === appChain.id;
-  const token = useToken();
-
-  const gas = useBalance({ address, chainId: appChain.id, query: { enabled: onChain } });
-  const tokenBal = useReadContract({
-    address: token.address,
-    abi: erc20Abi,
-    functionName: "balanceOf",
-    args: address ? [address] : undefined,
-    chainId: appChain.id,
-    query: { enabled: onChain && Boolean(token.address) },
-  });
-  const code = useBytecode({ address: checkoutAddress, chainId: appChain.id, query: { enabled: Boolean(checkoutAddress) } });
-
-  // Wallets don't list tokens on custom networks by themselves. This asks the wallet to show it
-  // on the network it is on now (the app's network, since the button only shows when onChain).
-  const { watchAsset } = useWatchAsset();
-  const addToken =
-    onChain && token.address
-      ? {
-          label: `Add ${token.symbol} to wallet`,
-          onClick: () =>
-            watchAsset({ type: "ERC20", options: { address: token.address!, symbol: token.symbol, decimals: token.decimals } }),
-        }
-      : undefined;
-
-  const gasValue = gas.data?.value;
-  const tokenValue = tokenBal.data;
-
-  const checks: Check[] = [
-    isConnected
-      ? { title: "Wallet connected", status: "ok", value: short(address ?? ""), detail: `${connector?.name ?? "Wallet"} is connected.` }
-      : { title: "Wallet connected", status: "bad", value: "not connected", detail: "Connect MetaMask, Rabby or any browser wallet with the button at the top right." },
-    !isConnected
-      ? { title: "Network", status: "idle", value: "—", detail: `Needs ${appChain.name} (${appChain.id}).` }
-      : onChain
-        ? { title: "Network", status: "ok", value: `chain ${appChain.id}`, detail: `Connected to ${appChain.rpcUrls.default.http[0]}.` }
-        : {
-            title: "Network",
-            status: "bad",
-            value: `chain ${chainId}`,
-            detail: `Switch to ${appChain.name} (${appChain.id}). Your wallet will offer to add it.`,
-            action: { label: "Switch network", onClick: () => select(net.key) },
-          },
-    !onChain || gasValue === undefined
-      ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "idle", value: "—", detail: "Pays for transactions. Gasless checkout doesn't need it." }
-      : gasValue > 0n
-        ? { title: `Gas (${appChain.nativeCurrency.symbol})`, status: "ok", value: `${Number(formatEther(gasValue)).toFixed(4)} ${appChain.nativeCurrency.symbol}`, detail: chainMode === "fork" ? FORK_COPY : "1 tQDAY covers hundreds of contract calls at 1 gwei." }
-        : chainMode === "aevum"
-          ? { title: "Gas (tQDAY)", status: "warn", value: "0 tQDAY", detail: DISCORD_FAUCET, action: { label: "Open web faucet", href: links.faucetWeb } }
-          : { title: "Gas", status: "warn", value: "0", detail: chainMode === "fork" ? "Give yourself tQDAY and tUSD8 with `make deal TO=<address>`." : "Import one of anvil's default accounts into your wallet (local chain only)." },
-    !onChain || tokenValue === undefined
-      ? { title: `${token.symbol} balance`, status: "idle", value: "—", detail: "The stablecoin the checkout uses (6 decimals)." }
-      : tokenValue > 0n
-        ? { title: `${token.symbol} balance`, status: "ok", value: `${formatUnits(tokenValue, token.decimals)} ${token.symbol}`, detail: chainMode === "fork" ? "Ready to pay. Also copied from Aevum testnet." : "Ready to pay.", action: addToken }
-        : chainMode === "aevum"
-          ? { title: "tUSD8 balance", status: "warn", value: "0 tUSD8", detail: DISCORD_FAUCET, action: addToken }
-          : { title: `${token.symbol} balance`, status: "warn", value: "0", detail: chainMode === "fork" ? "On a fork, give yourself tUSD8 with `make deal TO=<address>`." : "MockUSD8 lets anyone mint: `make mint TO=<address>`.", action: addToken },
-    !checkoutAddress
-      ? { title: "Checkout contract", status: "warn", value: "not set", detail: chainMode === "aevum" ? "Deploy it with `make deploy-aevum`, then set NEXT_PUBLIC_CHECKOUT_AEVUM in web/.env.local." : chainMode === "fork" ? "Deploy it with `make deploy-fork`, then set NEXT_PUBLIC_CHECKOUT_FORK in web/.env.local." : "Deploy it with `make deploy-local`, then set NEXT_PUBLIC_CHECKOUT_LOCAL in web/.env.local." }
-      : code.isLoading
-        ? { title: "Checkout contract", status: "idle", value: short(checkoutAddress), detail: "Looking it up…" }
-        : code.data && code.data !== "0x"
-          ? { title: "Checkout contract", status: "ok", value: short(checkoutAddress), detail: "Deployed and reachable." }
-          : { title: "Checkout contract", status: "bad", value: short(checkoutAddress), detail: `No contract at this address on ${appChain.name}. Check the address in web/.env.local.` },
-  ];
-
-  const passed = checks.filter((c) => c.status === "ok").length;
-  const left = checks.length - passed;
+  if (!v.vault) {
+    return (
+      <main className="shell">
+        <Head />
+        <div className="card info">
+          <h2>No vault on {v.net.label} yet</h2>
+          <p className="sub">
+            Deploy <code>QAgentVault</code> and set <code>NEXT_PUBLIC_VAULT_{v.net.key.toUpperCase()}</code> in <code>web/.env.local</code>. The{" "}
+            <Link href="/docs">Docs</Link> page has the commands.
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="shell">
-      <section className="page-head">
-        <div>
-          <p className="eyebrow">Step 0 · Before you build</p>
-          <h1>Is your setup ready for Aevum?</h1>
-          <p className="lede">We check your wallet, network, balances and contract, and tell you exactly what to fix.</p>
-        </div>
-        <div className="score" aria-live="polite">
-          <span className="score-num">
-            {passed}
-            <small> / {checks.length}</small>
-          </span>
-          <span style={{ fontSize: 13, fontWeight: 600, color: left ? "var(--warn)" : "var(--good)" }}>
-            {left ? `${left} item${left > 1 ? "s" : ""} to fix` : "Ready to build"}
-          </span>
-        </div>
+      <Head />
+
+      <section className="stats" aria-label="Vault">
+        <Stat label="Available to the agent" value={fmt(v.free)} unit="tUSD8" />
+        <Stat label="Reserved for vouchers" value={fmt(v.reserved)} unit="tUSD8" />
+        <Stat label="Agent spent today" value={fmt(v.spentToday)} unit={`/ ${fmt(v.policy?.dailyCap, 0)}`} />
+        <Stat
+          label="Agent payments"
+          value={v.paused === undefined ? "—" : v.paused ? "Paused" : "Active"}
+          tone={v.paused ? "bad" : "ok"}
+        />
+        <Stat
+          label="Daemon"
+          value={!agentUrl ? "not set" : status.data ? (status.data.running ? "Running" : "Stopped") : status.isError ? "Unreachable" : "…"}
+          unit={status.data?.lastTickSecondsAgo != null ? `tick ${status.data.lastTickSecondsAgo}s ago` : ""}
+          tone={status.data?.running ? "ok" : "bad"}
+        />
       </section>
 
-      <section className="grid-2" aria-label="Checks">
-        <div className="card flush">
-          {checks.map((c) => (
-            <div className="check" key={c.title}>
-              <div className={`chip ${c.status}`}>
-                {c.status === "ok" ? <CheckIcon /> : c.status === "bad" ? <CrossIcon /> : c.status === "warn" ? <WarnIcon /> : null}
+      <div className="grid-2">
+        <div className="stack">
+          <div className="card">
+            <h2>Emergency stop</h2>
+            <p className="sub">
+              Pausing freezes agent payments on-chain, even if the agent&apos;s server or signer is compromised. Vouchers already issued still
+              redeem: merchants rely on that.
+            </p>
+            {isOwner ? (
+              <button
+                type="button"
+                className={`btn ${v.paused ? "" : "warn"}`}
+                disabled={Boolean(act.busy)}
+                onClick={() => act.send("pause", "setPaused", [!v.paused])}
+              >
+                {act.busy === "pause" ? "Confirm in your wallet…" : v.paused ? "Resume agent payments" : "Pause agent payments"}
+              </button>
+            ) : (
+              <p className="faint">Connect the owner wallet ({v.owner ? short(v.owner) : "…"}) to pause or approve.</p>
+            )}
+            {act.error && <p className="err">{act.error}</p>}
+          </div>
+          <Approvals count={v.requestCount} isOwner={isOwner} />
+          <AddInvoice />
+        </div>
+        <div className="stack">
+          <Policy policy={v.policy} />
+          <Feed />
+        </div>
+      </div>
+
+      <Invoices />
+    </main>
+  );
+}
+
+function Head() {
+  return (
+    <div className="page-head">
+      <div>
+        <p className="eyebrow">Owner dashboard</p>
+        <h1>QAgent</h1>
+        <p className="lede">
+          An AI agent pays your suppliers in tUSD8, but only inside rules the vault enforces on-chain. Large payments wait for you; one
+          click freezes everything.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, unit, tone }: { label: string; value: string; unit?: string; tone?: "ok" | "bad" }) {
+  return (
+    <div className="stat">
+      <div className="label">{label}</div>
+      <div className="value" style={tone ? { color: tone === "ok" ? "var(--good)" : "var(--bad)" } : undefined}>
+        {value} {unit && <small>{unit}</small>}
+      </div>
+    </div>
+  );
+}
+
+function Policy({ policy }: { policy: ReturnType<typeof useVault>["policy"] }) {
+  return (
+    <div className="card">
+      <h2>Rules the vault enforces</h2>
+      <p className="sub">
+        Checked on-chain for every agent payment. Change them on <Link href="/rules">Rules</Link>.
+      </p>
+      <dl className="kv">
+        <dt>Max per payment</dt>
+        <dd>{fmt(policy?.maxPerPayment)} tUSD8</dd>
+        <dt>Daily cap</dt>
+        <dd>{fmt(policy?.dailyCap)} tUSD8</dd>
+        <dt>Needs your approval above</dt>
+        <dd>{fmt(policy?.approvalThreshold)} tUSD8</dd>
+        <dt>Payees</dt>
+        <dd>registered only, name must match</dd>
+        <dt>Invoices</dt>
+        <dd>each reference paid once</dd>
+      </dl>
+    </div>
+  );
+}
+
+function Approvals({ count, isOwner }: { count: bigint | undefined; isOwner: boolean }) {
+  const v = useVault();
+  const act = useVaultAction();
+  const n = Number(count ?? 0n);
+  const ids = Array.from({ length: Math.min(n, 30) }, (_, i) => n - 1 - i);
+  const reqs = useReadContracts({
+    contracts: ids.map((id) => ({
+      address: v.vault!,
+      abi: qagentVaultAbi,
+      functionName: "getRequest",
+      args: [BigInt(id)],
+      chainId: v.chainId,
+    })),
+    query: { enabled: Boolean(v.vault && ids.length), refetchInterval: 15_000 },
+  });
+  const pending = ids
+    .map((id, i) => ({ id, r: reqs.data?.[i]?.result as { payee: string; amount: bigint; status: number } | undefined }))
+    .filter((x) => x.r && REQUEST_STATUS[x.r.status] === "pending");
+
+  return (
+    <div className="card">
+      <h2>Waiting for your approval</h2>
+      <p className="sub">Agent payments above the approval threshold. Nothing moves until you approve.</p>
+      {pending.length === 0 ? (
+        <p className="faint">Nothing waiting.</p>
+      ) : (
+        <div className="stack" style={{ gap: 10 }}>
+          {pending.map(({ id, r }) => (
+            <div key={id} className="row" style={{ alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div>
+                <strong className="num">{fmt(r!.amount)} tUSD8</strong> <span className="muted">to {short(r!.payee)}</span>
+                <div className="faint">request #{id}</div>
               </div>
-              <div className="check-body">
-                <div className="check-top">
-                  <span className="check-title">{c.title}</span>
-                  <span className={`check-value ${c.status === "warn" ? "warn" : c.status === "bad" ? "bad" : ""}`}>{c.value}</span>
+              {isOwner && (
+                <div className="row" style={{ gap: 8 }}>
+                  <button type="button" className="btn small" disabled={Boolean(act.busy)} onClick={() => act.send(`a${id}`, "approve", [BigInt(id)])}>
+                    {act.busy === `a${id}` ? "Confirm…" : "Approve"}
+                  </button>
+                  <button type="button" className="btn small ghost" disabled={Boolean(act.busy)} onClick={() => act.send(`r${id}`, "reject", [BigInt(id)])}>
+                    Reject
+                  </button>
                 </div>
-                <p className="check-detail">{c.detail}</p>
-                {c.action && (
-                  <div className="check-action">
-                    {c.action.href ? (
-                      <a className="btn small" href={c.action.href} target="_blank" rel="noreferrer">
-                        {c.action.label}
-                      </a>
-                    ) : (
-                      <button type="button" className="btn small" onClick={c.action.onClick}>
-                        {c.action.label}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           ))}
         </div>
+      )}
+      {act.error && <p className="err">{act.error}</p>}
+    </div>
+  );
+}
 
-        <div className="stack">
-          <div className="card">
-            <h2>Network details</h2>
-            <p className="sub">
-              Already set in <code>packages/aevum/src/chain.ts</code>.
-              {chainMode === "fork" && " Balances start as a copy of Aevum testnet; what you spend here stays on your machine."}
-            </p>
-            <dl className="kv">
-              <dt>Name</dt>
-              <dd>{appChain.name}</dd>
-              <dt>Chain ID</dt>
-              <dd>{appChain.id}</dd>
-              <dt>RPC</dt>
-              <dd>{appChain.rpcUrls.default.http[0]}</dd>
-              <dt>Explorer</dt>
-              <dd>{net.hasExplorer ? links.explorer.replace("https://", "") : "none (local chain)"}</dd>
-              <dt>tUSD8</dt>
-              <dd>{chainMode === "local" ? "MockUSD8 (local)" : `${short(TUSD8_ADDRESS)} · 6 dec`}</dd>
-              <dt>EVM</dt>
-              <dd>shanghai</dd>
-            </dl>
-            {isConnected && !onChain && (
-              <button type="button" className="btn secondary block" style={{ marginTop: 16 }} onClick={() => select(net.key)}>
-                Add {appChain.name} to wallet
-              </button>
+function AddInvoice() {
+  const [token, setToken] = useState("");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    try {
+      setToken(sessionStorage.getItem("qagent:admin") ?? "");
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  if (!agentUrl) {
+    return (
+      <div className="card">
+        <h2>Give the agent an invoice</h2>
+        <p className="faint">
+          Set <code>NEXT_PUBLIC_AGENT_URL</code> to your daemon&apos;s address to send it invoices from here.
+        </p>
+      </div>
+    );
+  }
+
+  async function submit() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      sessionStorage.setItem("qagent:admin", token);
+    } catch {
+      /* ignore */
+    }
+    try {
+      const r = await postInvoice(token, { text });
+      setMsg({ ok: true, text: `Read ${r.invoice?.ref}. The agent will check it against the vault on its next tick.` });
+      setText("");
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card">
+      <h2>Give the agent an invoice</h2>
+      <p className="sub">Paste the invoice as text. The agent reads it, then the vault decides whether it may be paid.</p>
+      <div className="form">
+        <textarea className="field" value={text} placeholder={SAMPLE} onChange={(e) => setText(e.target.value)} />
+        <label>
+          Admin token
+          <input className="field" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
+        </label>
+        <button type="button" className="btn" disabled={busy || !text.trim() || !token} onClick={submit}>
+          {busy ? "Reading…" : "Send to agent"}
+        </button>
+        {msg && <p className={msg.ok ? "ok-text" : "err"}>{msg.text}</p>}
+      </div>
+    </div>
+  );
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  queued: "queued",
+  submitting: "sending",
+  paid: "paid",
+  awaiting_approval: "needs approval",
+  rejected: "rejected",
+  blocked: "blocked",
+  failed: "failed",
+};
+
+function Invoices() {
+  const q = useAgent<AgentInvoice[]>("/api/invoices");
+  const v = useVault();
+  if (!agentUrl) return null;
+  return (
+    <div className="card flush">
+      <div style={{ padding: "22px 22px 8px" }}>
+        <h2>Invoices</h2>
+        <p className="sub">Everything the agent was given, and what the vault said.</p>
+      </div>
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Invoice</th>
+              <th>Payee</th>
+              <th style={{ textAlign: "right" }}>Amount</th>
+              <th>Status</th>
+              <th>Why</th>
+              <th>Tx</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(q.data ?? []).map((i) => (
+              <tr key={i.id}>
+                <td>
+                  <strong>{i.ref}</strong>
+                  <div className="faint">{i.source === "ai" ? "read by AI" : i.source === "rules" ? "parsed" : "manual"}</div>
+                </td>
+                <td>
+                  {i.payee_name}
+                  <div className="faint mono">{short(i.payee_address)}</div>
+                </td>
+                <td className="num">{i.amountFormatted}</td>
+                <td>
+                  <span className={`status ${i.status}`}>{STATUS_LABEL[i.status] ?? i.status}</span>
+                </td>
+                <td className="muted">{i.reason}</td>
+                <td>
+                  {i.tx_hash ? (
+                    v.net.hasExplorer ? (
+                      <a href={txUrl(i.tx_hash)} target="_blank" rel="noreferrer" className="mono">
+                        {short(i.tx_hash)}
+                      </a>
+                    ) : (
+                      <span className="mono faint">{short(i.tx_hash)}</span>
+                    )
+                  ) : (
+                    <span className="faint">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {q.data?.length === 0 && (
+              <tr>
+                <td colSpan={6} className="faint">
+                  No invoices yet.
+                </td>
+              </tr>
             )}
-          </div>
+          </tbody>
+        </table>
+      </div>
+      {q.isError && <p className="err" style={{ padding: 22 }}>Can&apos;t reach the agent at {agentUrl}.</p>}
+    </div>
+  );
+}
 
-          <div className="card info">
-            <h2>Known gotchas</h2>
-            <ul>
-              <li>
-                Compile with <code>evm_version = &quot;shanghai&quot;</code>. Cancun builds deploy, then fail with <em>invalid opcode: MCOPY</em>.
-              </li>
-              <li>
-                <code>eth_getLogs</code> accepts at most 1,000 blocks per call. Use <code>getLogsChunked</code> from the kit.
-              </li>
-              <li>No WebSocket RPC. Poll over HTTPS.</li>
-              <li>Contract verification on the explorer isn&apos;t available yet. Link your repo and deployment in your submission instead.</li>
-              <li>
-                Judging counts activity <strong>on Aevum</strong>. Payments that settle only on another chain don&apos;t count.
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
-    </main>
+function Feed() {
+  const q = useAgent<AgentLog[]>("/api/log?limit=25");
+  if (!agentUrl) return null;
+  return (
+    <div className="card">
+      <h2>What the agent did</h2>
+      <p className="sub">
+        Every decision, approved or not. Full bundle: <a href={`${agentUrl}/api/evidence`} target="_blank" rel="noreferrer">evidence JSON</a>.
+      </p>
+      <ul className="feed">
+        {(q.data ?? []).map((l) => (
+          <li key={l.id}>
+            <span className="when">{ago(l.ts)}</span>
+            <span className={`kind ${l.kind}`}>{l.kind}</span>
+            <span>
+              {l.title}
+              {l.detail && <div className="detail">{l.detail}</div>}
+            </span>
+          </li>
+        ))}
+        {q.data?.length === 0 && <li className="faint">Nothing yet.</li>}
+      </ul>
+    </div>
   );
 }

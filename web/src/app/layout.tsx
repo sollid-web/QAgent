@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, Inter_Tight, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { Header } from "@/components/Header";
+import { ServiceWorker } from "@/components/ServiceWorker";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -10,8 +11,9 @@ const interTight = Inter_Tight({ subsets: ["latin"], weight: ["500", "600", "700
 const jetbrains = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-jetbrains", display: "swap" });
 
 export const metadata: Metadata = {
-  title: { default: "Aevum Starter Kit", template: "%s · Aevum Starter Kit" },
-  description: "Build and test stablecoin payments on QDay Aevum testnet.",
+  title: { default: "QAgent", template: "%s · QAgent" },
+  description: "An AI payments agent with on-chain rules, and offline vouchers merchants can trust. tUSD8 on QDay Aevum testnet.",
+  applicationName: "QAgent",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -21,6 +23,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Providers>
           <Header />
           {children}
+          <ServiceWorker />
         </Providers>
       </body>
     </html>

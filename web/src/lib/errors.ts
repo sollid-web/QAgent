@@ -13,6 +13,21 @@ export function explain(error: unknown): string {
       const name = revert.data?.errorName;
       if (name === "AlreadyPaid") return "This order is already paid. Start a new order.";
       if (name === "ZeroAmount") return "The amount must be more than zero.";
+      const vaultErrors: Record<string, string> = {
+        NotOwner: "Only the vault owner can do this. Connect the owner wallet.",
+        LineActive: "This merchant already has an open line (or it hasn't ended yet).",
+        LineNotOpen: "This merchant has no open line.",
+        LineExpired: "This line has ended, so vouchers on it can no longer be redeemed.",
+        BadExpiry: "The end date must be in the future.",
+        LineCannotShrink: "A line can only be raised or extended, never reduced.",
+        InsufficientFree: "Not enough free tUSD8 in the vault (money reserved for voucher lines doesn't count).",
+        WrongIssuer: "This voucher wasn't signed by the rider key for this line.",
+        VoucherAlreadyUsed: "This voucher was already redeemed.",
+        OverLine: "This voucher would go over the line's limit.",
+        NotPending: "This request was already approved or rejected.",
+        UnknownPayee: "That payee isn't registered or was removed.",
+      };
+      if (name && vaultErrors[name]) return vaultErrors[name];
       const reason = revert.reason ?? "";
       if (/invalid signature/i.test(reason)) return "The signature doesn't match this order or amount. Sign again.";
       if (/expired/i.test(reason)) return "Your signature expired before it was submitted. Nothing was charged. Sign again.";
