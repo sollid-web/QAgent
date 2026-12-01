@@ -1,0 +1,205 @@
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
+import { encodeFunctionData, getAddress, type Address } from "viem";
+import { payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
+import { handle, runTick, type Env } from "../src/index";
+import { extractInvoice, parseByRules, validate } from "../src/extract";
+import { checkSignRequest, payDigest, SignerRefused } from "../src/signer";
+import { addr, clients, deploy, KEYS, memoryDb, startAnvil } from "./helpers";
+
+const SUPPLIER = "Adebayo Foods Ltd";
+
+describe("invoice reading", () => {
+  const text = `Bill from: Adebayo Foods Ltd
+Invoice No: INV-1001
+Pay to: ${addr(KEYS.supplier)}
+Amount due: 42.50 tUSD8
+Due date: 2026-12-05`;
+
+  it("parses the Field: value layout", () => {
+    const inv = validate(parseByRules(text));
+    assert.equal(inv.ref, "INV-1001");
+    assert.equal(inv.payeeName, SUPPLIER);
+    assert.equal(inv.amount, 42_500_000n);
+    assert.equal(inv.dueAt, Date.UTC(2026, 11, 5) / 1000);
+  });
+
+  it("rejects missing or bad fields", () => {
+    assert.throws(() => validate(parseByRules("Invoice: X\nPay to: 0x123\nAmount: 5\nFrom: A")), /pay-to/);
+    assert.throws(() => validate({ ref: "X", payee_name: "A", pay_to: addr(KEYS.supplier), amount: "1.1234567" }), /amount/);
+  });
+
+  it("uses the AI reader when a key is set, and still validates what it returns", async () => {
+    const fakeFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          content: [{ type: "text", text: `{"ref":"INV-7","payee_name":"Adebayo Foods Ltd","pay_to":"${addr(KEYS.supplier)}","amount":"12","due_date":null}` }],
+        }),
+      )) as unknown as typeof fetch;
+    const r = await extractInvoice("whatever the supplier sent", { apiKey: "test", fetchFn: fakeFetch });
+    assert.equal(r.source, "ai");
+    assert.equal(r.invoice.amount, 12_000_000n);
+  });
+});
+
+describe("signer rules", () => {
+  const vault = getAddress("0x1111111111111111111111111111111111111111");
+  const rules = { chainId: 44005, vault, maxGas: 400_000n, maxGasPrice: 20_000_000_000n };
+  const payData = encodeFunctionData({
+    abi: qagentVaultAbi,
+    functionName: "pay",
+    args: [addr(KEYS.supplier), payeeNameHash(SUPPLIER), 1n, `0x${"ab".repeat(32)}`],
+  });
+  const base = { chainId: 44005, to: vault, data: payData, nonce: 0, gas: "200000", gasPrice: "1000000000" };
+
+  it("signs a vault.pay call whose digest matches", () => {
+    checkSignRequest({ tx: base, digest: payDigest(44005, vault, payData) }, rules);
+  });
+
+  it("refuses anything else", () => {
+    const withdraw = encodeFunctionData({ abi: qagentVaultAbi, functionName: "withdraw", args: [addr(KEYS.attacker), 1n] });
+    const cases: [Partial<typeof base>, RegExp][] = [
+      [{ data: withdraw }, /not allowed/],
+      [{ to: getAddress("0x2222222222222222222222222222222222222222") }, /not the vault/],
+      [{ chainId: 1 }, /wrong chain/],
+      [{ gas: "5000000" }, /gas limit/],
+    ];
+    for (const [patch, err] of cases) {
+      const tx = { ...base, ...patch };
+      assert.throws(() => checkSignRequest({ tx, digest: payDigest(tx.chainId, tx.to, tx.data) }, rules), err);
+    }
+    // calldata swapped after the policy check
+    const other = encodeFunctionData({
+      abi: qagentVaultAbi,
+      functionName: "pay",
+      args: [addr(KEYS.attacker), payeeNameHash(SUPPLIER), 1n, `0x${"ab".repeat(32)}`],
+    });
+    assert.throws(
+      () => checkSignRequest({ tx: { ...base, data: other }, digest: payDigest(44005, vault, payData) }, rules),
+      (e: unknown) => e instanceof SignerRefused && /digest/.test((e as Error).message),
+    );
+  });
+});
+
+describe("daemon against a local chain", () => {
+  let anvil: ChildProcess;
+  let env: Env;
+  let token: Address;
+  let vault: Address;
+  let tokenAbi: Parameters<ReturnType<typeof clients>["public"]["readContract"]>[0]["abi"];
+  const c = clients();
+  const owner = () => c.wallet(KEYS.owner);
+
+  const post = (body: unknown) =>
+    handle(
+      new Request("http://agent/api/invoices", {
+        method: "POST",
+        headers: { authorization: "Bearer admin", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env,
+    );
+  const get = async (path: string) => (await handle(new Request(`http://agent${path}`), env)).json();
+  const balance = (a: Address) => c.public.readContract({ address: token, abi: tokenAbi, functionName: "balanceOf", args: [a] }) as Promise<bigint>;
+  const ownerCall = async (functionName: string, args: unknown[]) => {
+    const hash = await owner().writeContract({ address: vault, abi: qagentVaultAbi, functionName: functionName as never, args: args as never });
+    await c.public.waitForTransactionReceipt({ hash });
+  };
+  const statusOf = async (ref: string) =>
+    ((await get("/api/invoices")) as { ref: string; status: string; reason: string }[]).find((i) => i.ref === ref)!;
+
+  before(async () => {
+    anvil = await startAnvil();
+    ({ token, vault, tokenAbi } = await deploy());
+    env = {
+      DB: memoryDb(),
+      RPC_URL: "http://127.0.0.1:8546",
+      CHAIN_ID: "31337",
+      VAULT_ADDRESS: vault,
+      ADMIN_TOKEN: "admin",
+      DAEMON_SECRET: "tick",
+      AGENT_PRIVATE_KEY: KEYS.agent,
+    };
+    await ownerCall("setAgent", [addr(KEYS.agent), true]);
+    await ownerCall("setPayee", [addr(KEYS.supplier), payeeNameHash(SUPPLIER), 0n, true]);
+  });
+
+  after(() => anvil?.kill());
+
+  it("needs the admin token to add invoices", async () => {
+    const res = await handle(new Request("http://agent/api/invoices", { method: "POST", body: "{}" }), env);
+    assert.equal(res.status, 401);
+  });
+
+  it("reads an invoice, dry-runs it, signs it and pays it", async () => {
+    const res = await post({ text: `From: ${SUPPLIER}\nInvoice: INV-1\nPay to: ${addr(KEYS.supplier)}\nAmount: 40` });
+    assert.equal(res.status, 201);
+    const r = await runTick(env, "test");
+    assert.equal(r.paid, 1, r.outcome);
+    assert.equal(await balance(addr(KEYS.supplier)), 40_000_000n);
+    const inv = await statusOf("INV-1");
+    assert.equal(inv.status, "paid");
+  });
+
+  it("refuses the same invoice twice", async () => {
+    const res = await post({ text: `From: ${SUPPLIER}\nInvoice: INV-1\nPay to: ${addr(KEYS.supplier)}\nAmount: 40` });
+    assert.equal(res.status, 409);
+  });
+
+  it("blocks a fake invoice that swaps in another wallet, without sending anything", async () => {
+    await post({ text: `From: ${SUPPLIER}\nInvoice: INV-2\nPay to: ${addr(KEYS.attacker)}\nAmount: 10` });
+    const r = await runTick(env, "test");
+    assert.equal(r.blocked, 1);
+    assert.equal(await balance(addr(KEYS.attacker)), 0n);
+    assert.equal((await statusOf("INV-2")).reason, "unknown payee");
+  });
+
+  it("blocks a misspelled payee name (Confirmation of Payee)", async () => {
+    await post({ text: `From: Adebayo Food Ltd\nInvoice: INV-3\nPay to: ${addr(KEYS.supplier)}\nAmount: 10` });
+    await runTick(env, "test");
+    assert.equal((await statusOf("INV-3")).reason, "payee name mismatch");
+  });
+
+  it("files a large payment for owner approval, then marks it paid once approved", async () => {
+    await post({ text: `From: ${SUPPLIER}\nInvoice: INV-4\nPay to: ${addr(KEYS.supplier)}\nAmount: 250` });
+    const r = await runTick(env, "test");
+    assert.equal(r.queuedForApproval, 1, r.outcome);
+    assert.equal((await statusOf("INV-4")).status, "awaiting_approval");
+    await ownerCall("approve", [0n]);
+    await runTick(env, "test");
+    assert.equal((await statusOf("INV-4")).status, "paid");
+    assert.equal(await balance(addr(KEYS.supplier)), 290_000_000n);
+  });
+
+  it("holds an invoice until its due date", async () => {
+    await post({ text: `From: ${SUPPLIER}\nInvoice: INV-5\nPay to: ${addr(KEYS.supplier)}\nAmount: 5\nDue: 2099-01-01` });
+    await runTick(env, "test");
+    assert.equal((await statusOf("INV-5")).status, "queued");
+  });
+
+  it("sends nothing while the owner has paused the vault", async () => {
+    await ownerCall("setPaused", [true]);
+    await post({ text: `From: ${SUPPLIER}\nInvoice: INV-6\nPay to: ${addr(KEYS.supplier)}\nAmount: 5` });
+    const r = await runTick(env, "test");
+    assert.match(r.outcome, /paused/);
+    assert.equal((await statusOf("INV-6")).status, "queued");
+    await ownerCall("setPaused", [false]);
+  });
+
+  it("publishes status and an evidence bundle", async () => {
+    const status = (await get("/api/status")) as { running: boolean; vault: { paused: boolean; balances: { free: string } } };
+    assert.equal(status.running, true);
+    assert.equal(status.vault.paused, false);
+    const ev = (await get("/api/evidence")) as { invoices: unknown[]; log: { kind: string }[] };
+    assert.ok(ev.invoices.length >= 6);
+    for (const kind of ["READ", "POLICY", "SIGN", "EXEC", "BLOCK", "APPROVAL"]) {
+      assert.ok(ev.log.some((l) => l.kind === kind), `log has ${kind}`);
+    }
+  });
+
+  it("only runs a tick with the daemon secret", async () => {
+    const res = await handle(new Request("http://agent/api/tick", { method: "POST", headers: { "x-daemon-secret": "nope" } }), env);
+    assert.equal(res.status, 401);
+  });
+});

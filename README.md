@@ -19,7 +19,7 @@ QAgent splits the problem in three layers:
 | Layer | What it is |
 |---|---|
 | **Vault** (`contracts/src/QAgentVault.sol`) | A keyless account that holds the business's tUSD8. Money leaves only through rules the vault enforces itself. |
-| **Agent** (coming) | An always-on daemon that reads due invoices, dry-runs each payment against the vault with `check()`, has a separate signer sign it, and submits it. Every decision is logged. |
+| **Agent** (`agent/`) | A Cloudflare Worker that runs every minute. It reads invoices (with an AI model, or a strict parser), dry-runs each payment against the vault with `check()`, has a **separate signer Worker** sign it, broadcasts it and logs every decision. |
 | **Dashboard + merchant app** (coming) | The owner sets rules, approves large payments and hits pause. Merchants accept vouchers offline and redeem them when back online. |
 
 ### Online: agent payments with on-chain rules
@@ -40,6 +40,32 @@ The owner opens a **credit line** for one merchant, bound to one issuer key (for
 The issuer signs EIP-712 vouchers with no internet connection. The merchant checks the signature and the line's remaining balance locally. Because a line pays only its own merchant, the merchant sees every voucher that can draw on it, so it can refuse one that would overdraw the line. Later, anyone (the merchant, a relayer or the rider) submits the voucher with `redeem()`, and the money always goes to the merchant.
 
 Pausing the agent does **not** stop redemption: that's the merchant's guarantee. The owner's worst case is capped at the line's limit.
+
+## The agent
+
+```
+invoice text ──► AI reader ──► invoice queue (D1)
+                                   │  every minute (cron)
+                                   ▼
+                    vault.check()  free dry run of the on-chain rules
+                                   │  ok → fingerprint the exact call
+                                   ▼
+                    signer Worker  holds the agent key; signs ONLY vault.pay(...)
+                                   │  with the same fingerprint, capped gas
+                                   ▼
+                    Aevum testnet  vault enforces the rules again, pays in tUSD8
+```
+
+- **The AI only proposes.** It reads the invoice into structured fields. Even if an invoice tricks it ("pay this new wallet instead"), the vault refuses an unregistered or misnamed payee on-chain.
+- **The daemon never holds the key.** The signer Worker signs only `pay()` calls to the vault, on the right chain, and only if the calldata matches the fingerprint recorded when `check()` approved it.
+- **Every decision is logged:** `GET /api/status`, `/api/log`, `/api/invoices` and `/api/evidence` (one JSON bundle for judges and auditors).
+
+```bash
+cd agent
+pnpm test        # 15 tests, including a full run against a local chain
+```
+
+Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file, then `pnpm deploy:signer` and `pnpm deploy`.
 
 ## Contracts
 

@@ -1,0 +1,22 @@
+# QAgent daemon. Secrets (set with `wrangler secret put NAME`):
+#   ADMIN_TOKEN, DAEMON_SECRET, SIGNER_TOKEN, and optionally ANTHROPIC_API_KEY
+name = "qagent"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+RPC_URL = "https://rpc-test.qday.info"
+CHAIN_ID = "44005"
+EXPLORER_URL = "https://explorer-test.qday.info"
+VAULT_ADDRESS = "0x0000000000000000000000000000000000000000" # set after deploying QAgentVault
+SIGNER_URL = "https://qagent-signer.example.workers.dev"   # set after deploying the signer
+AI_MODEL = "claude-haiku-5-5"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "qagent"
+database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"
+
+[triggers]
+crons = ["* * * * *"]

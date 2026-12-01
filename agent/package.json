@@ -1,0 +1,28 @@
+{
+  "name": "agent",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "QAgent daemon (Cloudflare Worker): reads invoices, dry-runs them against QAgentVault, gets them signed by a separate signer, and settles them in tUSD8 on Aevum.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:signer": "wrangler dev -c wrangler.signer.toml --port 8788",
+    "deploy": "wrangler deploy",
+    "deploy:signer": "wrangler deploy -c wrangler.signer.toml",
+    "db:init": "wrangler d1 execute qagent --remote --file schema.sql",
+    "db:init:local": "wrangler d1 execute qagent --local --file schema.sql",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aevum-kit/aevum": "workspace:*",
+    "viem": "2.57.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "4.23.15",
+    "typescript": "^5.7.0",
+    "wrangler": "4.169.1"
+  }
+}

@@ -1,0 +1,12 @@
+# QAgent signer: holds the agent key, signs only QAgentVault.pay(...).
+# Secrets: AGENT_PRIVATE_KEY (a fresh test-only key), SIGNER_TOKEN (same value as the daemon's)
+name = "qagent-signer"
+main = "src/signer-worker.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+CHAIN_ID = "44005"
+VAULT_ADDRESS = "0x0000000000000000000000000000000000000000" # set after deploying QAgentVault
+MAX_GAS = "400000"
+MAX_GAS_PRICE_GWEI = "20"
