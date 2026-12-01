@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+
+/// @notice EIP-3009 signed transfers, as implemented by tUSD8 on Aevum.
+interface IERC3009 {
+    function receiveWithAuthorization(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        uint8 v,
+        bytes32 r,
+        bytes32 s
+    ) external;
+}
+
+/// @title StewardVault
+/// @notice A keyless tUSD8 business account with two ways to spend:
+///
+///  1. **Agent payments (online).** An AI agent key can pay registered payees, but only inside
+///     on-chain rules: payee must be registered and its name must match (Confirmation of Payee),
+///     each invoice reference can be paid once, per-payment and daily caps apply, and anything
+///     above the approval threshold waits for the owner. The owner can pause agent spending.
+///
+///  2. **Offline vouchers.** The owner opens a credit line for one merchant, bound to one issuer
+///     key (for example a rider's phone). The line's money is reserved in the vault and can't be
+///     withdrawn or spent by the agent until the line expires. The issuer signs vouchers offline;
+///     the merchant checks them offline against the line it has cached; anyone submits them later.
+///     Because a line pays only its own merchant, the merchant sees every voucher that can draw on
+///     it, so it can refuse one that would overdraw the line. Pausing does not stop redemption:
+///     that is the guarantee the merchant relies on. The owner's risk is capped at the line.
+contract StewardVault is EIP712 {
+    using SafeERC20 for IERC20;
+
+    // ─── Types ──────────────────────────────────────────────────────────────
+
+    struct Payee {
+        bytes32 nameHash; // keccak256 of the registered legal name, for Confirmation of Payee
+        uint128 dailyCap; // 0 = only the vault-wide daily cap applies
+        bool active;
+    }
+
+    struct Policy {
+        uint128 maxPerPayment; // agent payments above this are refused outright
+        uint128 dailyCap; // total agent spending per UTC day
+        uint128 approvalThreshold; // agent payments above this wait for the owner
+    }
+
+    enum RequestStatus {
+        None,
+        Pending,
+        Approved,
+        Rejected
+    }
+
+    struct Request {
+        address payee;
+        uint128 amount;
+        uint64 createdAt;
+        RequestStatus status;
+        bytes32 ref;
+    }
+
+    struct Line {
+        address issuer; // the only key whose vouchers this line honours
+        uint64 expiresAt; // last moment a voucher can be redeemed
+        uint128 limit; // total the merchant can ever redeem on this line
+        uint128 redeemed;
+    }
+
+    struct Voucher {
+        address merchant;
+        uint256 amount;
+        bytes32 voucherId; // random, chosen by the issuer
+        uint64 issuedAt;
+    }
+
+    bytes32 public constant VOUCHER_TYPEHASH =
+        keccak256("Voucher(address merchant,uint256 amount,bytes32 voucherId,uint64 issuedAt)");
+
+    // ─── State ──────────────────────────────────────────────────────────────
+
+    IERC20 public immutable token;
+    address public owner;
+    bool public paused;
+    Policy public policy;
+
+    mapping(address agent => bool) public isAgent;
+    mapping(address payee => Payee) public payees;
+    mapping(bytes32 ref => bool) public refUsed;
+    mapping(uint256 day => uint256) public spentOnDay;
+    mapping(address payee => mapping(uint256 day => uint256)) public paidToPayeeOnDay;
+
+    Request[] private _requests;
+
+    mapping(address merchant => Line) public lines;
+    mapping(address merchant => mapping(bytes32 voucherId => bool)) public voucherUsed;
+    /// @notice Money held back for open voucher lines. Never available to the agent or to withdraw.
+    uint256 public reserved;
+
+    // ─── Events ─────────────────────────────────────────────────────────────
+
+    event Deposited(address indexed from, uint256 amount);
+    event Withdrawn(address indexed to, uint256 amount);
+    event OwnerChanged(address indexed owner);
+    event AgentSet(address indexed agent, bool allowed);
+    event PolicySet(uint128 maxPerPayment, uint128 dailyCap, uint128 approvalThreshold);
+    event PayeeSet(address indexed payee, bytes32 nameHash, uint128 dailyCap, bool active);
+    event PausedSet(bool paused);
+    event Paid(address indexed payee, uint256 amount, bytes32 indexed ref, address indexed by);
+    event ApprovalRequested(uint256 indexed id, address indexed payee, uint256 amount, bytes32 ref);
+    event RequestApproved(uint256 indexed id);
+    event RequestRejected(uint256 indexed id);
+    event LineOpened(address indexed merchant, address indexed issuer, uint256 limit, uint64 expiresAt);
+    event LineClosed(address indexed merchant, uint256 released);
+    event VoucherRedeemed(address indexed merchant, bytes32 indexed voucherId, uint256 amount, address submitter);
+
+    // ─── Errors ─────────────────────────────────────────────────────────────
+
+    error NotOwner();
+    error NotAgent();
+    error Paused();
+    error ZeroAmount();
+    error ZeroAddress();
+    error UnknownPayee(address payee);
+    error PayeeNameMismatch(address payee);
+    error RefAlreadyUsed(bytes32 ref);
+    error OverPerPaymentCap(uint256 amount, uint256 cap);
+    error OverDailyCap(uint256 wouldSpend, uint256 cap);
+    error OverPayeeDailyCap(uint256 wouldSpend, uint256 cap);
+    error InsufficientFree(uint256 amount, uint256 free);
+    error NotPending(uint256 id);
+    error LineActive(address merchant);
+    error LineNotOpen(address merchant);
+    error LineExpired(address merchant);
+    error BadExpiry();
+    error LineCannotShrink();
+    error WrongIssuer(address signer);
+    error VoucherAlreadyUsed(bytes32 voucherId);
+    error OverLine(uint256 wouldRedeem, uint256 limit);
+
+    // ─── Setup ──────────────────────────────────────────────────────────────
+
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert NotOwner();
+        _;
+    }
+
+    modifier onlyAgent() {
+        if (!isAgent[msg.sender]) revert NotAgent();
+        _;
+    }
+
+    constructor(IERC20 token_, address owner_, Policy memory policy_) EIP712("StewardVault", "1") {
+        if (address(token_) == address(0) || owner_ == address(0)) revert ZeroAddress();
+        token = token_;
+        owner = owner_;
+        policy = policy_;
+        emit OwnerChanged(owner_);
+        emit PolicySet(policy_.maxPerPayment, policy_.dailyCap, policy_.approvalThreshold);
+    }
+
+    // ─── Money in / out ─────────────────────────────────────────────────────
+
+    function deposit(uint256 amount) external {
+        if (amount == 0) revert ZeroAmount();
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        emit Deposited(msg.sender, amount);
+    }
+
+    /// @notice Fund the vault with a signed EIP-3009 authorization; the signer pays no gas.
+    /// @dev `to` in the signed message must be this vault, so only this contract can submit it.
+    function depositWithAuthorization(
+        address from,
+        uint256 amount,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        uint8 v,
+        bytes32 r,
+        bytes32 s
+    ) external {
+        if (amount == 0) revert ZeroAmount();
+        IERC3009(address(token)).receiveWithAuthorization(
+            from, address(this), amount, validAfter, validBefore, nonce, v, r, s
+        );
+        emit Deposited(from, amount);
+    }
+
+    /// @notice Balance not held back for voucher lines.
+    function free() public view returns (uint256) {
+        uint256 bal = token.balanceOf(address(this));
+        return bal > reserved ? bal - reserved : 0;
+    }
+
+    function withdraw(address to, uint256 amount) external onlyOwner {
+        if (to == address(0)) revert ZeroAddress();
+        uint256 f = free();
+        if (amount > f) revert InsufficientFree(amount, f);
+        token.safeTransfer(to, amount);
+        emit Withdrawn(to, amount);
+    }
+
+    // ─── Owner configuration ────────────────────────────────────────────────
+
+    function setOwner(address newOwner) external onlyOwner {
+        if (newOwner == address(0)) revert ZeroAddress();
+        owner = newOwner;
+        emit OwnerChanged(newOwner);
+    }
+
+    function setAgent(address agent, bool allowed) external onlyOwner {
+        if (agent == address(0)) revert ZeroAddress();
+        isAgent[agent] = allowed;
+        emit AgentSet(agent, allowed);
+    }
+
+    function setPolicy(Policy calldata p) external onlyOwner {
+        policy = p;
+        emit PolicySet(p.maxPerPayment, p.dailyCap, p.approvalThreshold);
+    }
+
+    function setPayee(address payee, bytes32 nameHash, uint128 dailyCap, bool active) external onlyOwner {
+        if (payee == address(0)) revert ZeroAddress();
+        payees[payee] = Payee({nameHash: nameHash, dailyCap: dailyCap, active: active});
+        emit PayeeSet(payee, nameHash, dailyCap, active);
+    }
+
+    /// @notice Emergency stop for agent payments. Voucher redemption is deliberately not affected.
+    function setPaused(bool p) external onlyOwner {
+        paused = p;
+        emit PausedSet(p);
+    }
+
+    // ─── Agent payments ─────────────────────────────────────────────────────
+
+    /// @notice Dry run of `pay`: returns (ok, needsApproval, reason) without changing state.
+    function check(address payee, bytes32 nameHash, uint256 amount, bytes32 ref)
+        external
+        view
+        returns (bool ok, bool needsApproval, string memory reason)
+    {
+        if (paused) return (false, false, "paused");
+        if (amount == 0) return (false, false, "zero amount");
+        Payee memory p = payees[payee];
+        if (!p.active) return (false, false, "unknown payee");
+        if (p.nameHash != nameHash) return (false, false, "payee name mismatch");
+        if (refUsed[ref]) return (false, false, "invoice already paid");
+        if (amount > policy.maxPerPayment) return (false, false, "over per-payment cap");
+        if (amount > policy.approvalThreshold) return (true, true, "needs owner approval");
+        uint256 day = block.timestamp / 1 days;
+        if (spentOnDay[day] + amount > policy.dailyCap) return (false, false, "over daily cap");
+        if (p.dailyCap != 0 && paidToPayeeOnDay[payee][day] + amount > p.dailyCap) {
+            return (false, false, "over payee daily cap");
+        }
+        if (amount > free()) return (false, false, "insufficient free balance");
+        return (true, false, "ok");
+    }
+
+    /// @notice Pay a registered payee. Above the approval threshold this files a request instead.
+    /// @param nameHash keccak256 of the payee name the agent read from the invoice.
+    /// @param ref Unique invoice reference; each can be paid (or requested) once.
+    /// @return requestId 0 if paid immediately, otherwise the approval request id + 1.
+    function pay(address payee, bytes32 nameHash, uint256 amount, bytes32 ref)
+        external
+        onlyAgent
+        returns (uint256 requestId)
+    {
+        if (paused) revert Paused();
+        if (amount == 0) revert ZeroAmount();
+        Payee memory p = payees[payee];
+        if (!p.active) revert UnknownPayee(payee);
+        if (p.nameHash != nameHash) revert PayeeNameMismatch(payee);
+        if (refUsed[ref]) revert RefAlreadyUsed(ref);
+        if (amount > policy.maxPerPayment) revert OverPerPaymentCap(amount, policy.maxPerPayment);
+        refUsed[ref] = true;
+
+        if (amount > policy.approvalThreshold) {
+            _requests.push(
+                Request({
+                    payee: payee,
+                    amount: uint128(amount),
+                    createdAt: uint64(block.timestamp),
+                    status: RequestStatus.Pending,
+                    ref: ref
+                })
+            );
+            uint256 id = _requests.length - 1;
+            emit ApprovalRequested(id, payee, amount, ref);
+            return id + 1;
+        }
+
+        _spend(payee, p.dailyCap, amount, true);
+        token.safeTransfer(payee, amount);
+        emit Paid(payee, amount, ref, msg.sender);
+        return 0;
+    }
+
+    /// @notice Owner approves a waiting payment. Daily caps don't block it (a human signed off),
+    ///         but it still counts toward them and can't touch money reserved for voucher lines.
+    function approve(uint256 id) external onlyOwner {
+        Request storage r = _pending(id);
+        Payee memory p = payees[r.payee];
+        if (!p.active) revert UnknownPayee(r.payee);
+        r.status = RequestStatus.Approved;
+        _spend(r.payee, p.dailyCap, r.amount, false);
+        token.safeTransfer(r.payee, r.amount);
+        emit RequestApproved(id);
+        emit Paid(r.payee, r.amount, r.ref, msg.sender);
+    }
+
+    /// @notice Owner turns down a waiting payment. Its invoice reference stays used.
+    function reject(uint256 id) external onlyOwner {
+        _pending(id).status = RequestStatus.Rejected;
+        emit RequestRejected(id);
+    }
+
+    function requestCount() external view returns (uint256) {
+        return _requests.length;
+    }
+
+    function getRequest(uint256 id) external view returns (Request memory) {
+        return _requests[id];
+    }
+
+    function _pending(uint256 id) private view returns (Request storage r) {
+        if (id >= _requests.length) revert NotPending(id);
+        r = _requests[id];
+        if (r.status != RequestStatus.Pending) revert NotPending(id);
+    }
+
+    function _spend(address payee, uint128 payeeCap, uint256 amount, bool enforceCaps) private {
+        uint256 day = block.timestamp / 1 days;
+        uint256 total = spentOnDay[day] + amount;
+        uint256 toPayee = paidToPayeeOnDay[payee][day] + amount;
+        if (enforceCaps) {
+            if (total > policy.dailyCap) revert OverDailyCap(total, policy.dailyCap);
+            if (payeeCap != 0 && toPayee > payeeCap) revert OverPayeeDailyCap(toPayee, payeeCap);
+        }
+        uint256 f = free();
+        if (amount > f) revert InsufficientFree(amount, f);
+        spentOnDay[day] = total;
+        paidToPayeeOnDay[payee][day] = toPayee;
+    }
+
+    // ─── Offline voucher lines ──────────────────────────────────────────────
+
+    /// @notice Reserve `limit` for `merchant`, honouring only vouchers signed by `issuer`,
+    ///         redeemable until `expiresAt`. A merchant can have one line at a time.
+    function openLine(address merchant, address issuer, uint128 limit, uint64 expiresAt) external onlyOwner {
+        if (merchant == address(0) || issuer == address(0)) revert ZeroAddress();
+        if (limit == 0) revert ZeroAmount();
+        if (expiresAt <= block.timestamp) revert BadExpiry();
+        if (lines[merchant].limit != 0) revert LineActive(merchant);
+        uint256 f = free();
+        if (limit > f) revert InsufficientFree(limit, f);
+        reserved += limit;
+        lines[merchant] = Line({issuer: issuer, expiresAt: expiresAt, limit: limit, redeemed: 0});
+        emit LineOpened(merchant, issuer, limit, expiresAt);
+    }
+
+    /// @notice Raise a line's limit and/or push its expiry later. Lines can only get better for
+    ///         the merchant; they can never shrink, change issuer or expire sooner.
+    function extendLine(address merchant, uint128 newLimit, uint64 newExpiresAt) external onlyOwner {
+        Line storage l = lines[merchant];
+        if (l.limit == 0) revert LineNotOpen(merchant);
+        if (block.timestamp > l.expiresAt) revert LineExpired(merchant);
+        if (newLimit < l.limit || newExpiresAt < l.expiresAt) revert LineCannotShrink();
+        uint256 extra = newLimit - l.limit;
+        if (extra > 0) {
+            uint256 f = free();
+            if (extra > f) revert InsufficientFree(extra, f);
+            reserved += extra;
+        }
+        l.limit = newLimit;
+        l.expiresAt = newExpiresAt;
+        emit LineOpened(merchant, l.issuer, newLimit, newExpiresAt);
+    }
+
+    /// @notice After a line expires, release whatever the merchant didn't redeem.
+    function closeLine(address merchant) external onlyOwner {
+        Line memory l = lines[merchant];
+        if (l.limit == 0) revert LineNotOpen(merchant);
+        if (block.timestamp <= l.expiresAt) revert LineActive(merchant);
+        uint256 unused = l.limit - l.redeemed;
+        reserved -= unused;
+        delete lines[merchant];
+        emit LineClosed(merchant, unused);
+    }
+
+    function voucherDigest(Voucher calldata v) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(abi.encode(VOUCHER_TYPEHASH, v.merchant, v.amount, v.voucherId, v.issuedAt))
+        );
+    }
+
+    /// @notice Redeem a signed voucher. Anyone can submit it (the merchant, a relayer, the issuer
+    ///         once back online); the money always goes to `v.merchant`.
+    function redeem(Voucher calldata v, bytes calldata signature) external {
+        Line storage l = lines[v.merchant];
+        if (l.limit == 0) revert LineNotOpen(v.merchant);
+        if (block.timestamp > l.expiresAt) revert LineExpired(v.merchant);
+        if (v.amount == 0) revert ZeroAmount();
+        address signer = ECDSA.recover(voucherDigest(v), signature);
+        if (signer != l.issuer) revert WrongIssuer(signer);
+        if (voucherUsed[v.merchant][v.voucherId]) revert VoucherAlreadyUsed(v.voucherId);
+        uint256 after_ = uint256(l.redeemed) + v.amount;
+        if (after_ > l.limit) revert OverLine(after_, l.limit);
+
+        voucherUsed[v.merchant][v.voucherId] = true;
+        l.redeemed = uint128(after_);
+        reserved -= v.amount;
+        token.safeTransfer(v.merchant, v.amount);
+        emit VoucherRedeemed(v.merchant, v.voucherId, v.amount, msg.sender);
+    }
+}
