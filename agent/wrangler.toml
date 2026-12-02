@@ -10,13 +10,13 @@ RPC_URL = "https://rpc-test.qday.info"
 CHAIN_ID = "44005"
 EXPLORER_URL = "https://explorer-test.qday.info"
 VAULT_ADDRESS = "0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62"
-SIGNER_URL = "https://qagent-signer.example.workers.dev"   # set after deploying the signer
+SIGNER_URL = "https://qagent-signer.sollid.workers.dev"
 AI_MODEL = "claude-haiku-5-5"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "qagent"
-database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"
+database_id = ""
 
 [triggers]
 crons = ["* * * * *"]
