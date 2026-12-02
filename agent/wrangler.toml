@@ -4,6 +4,8 @@ name = "qagent"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = true      # the public API: status, log, invoices, evidence
+preview_urls = false
 
 [vars]
 RPC_URL = "https://rpc-test.qday.info"
@@ -20,3 +22,10 @@ database_id = ""
 
 [triggers]
 crons = ["* * * * *"]
+
+# The signer, reached through a service binding: a direct call inside Cloudflare.
+# The signer has no public URL (workers_dev = false in wrangler.signer.toml), so nothing on
+# the internet can reach it. When this binding is present, SIGNER_URL is ignored.
+[[services]]
+binding = "SIGNER"
+service = "qagent-signer"

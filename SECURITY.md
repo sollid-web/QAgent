@@ -43,6 +43,7 @@ Pausing stops every agent action (payments and line management). It does **not**
 The daemon (Cloudflare Worker) can be fully taken over and still can't do much:
 
 - It doesn't hold the agent key. It can only *ask* the signer.
+- The signer has **no public URL** (`workers_dev = false`). The only way to reach it is the daemon's Cloudflare service binding, and every request must carry `SIGNER_TOKEN`.
 - The signer signs only `pay`, `openLine`, `extendLine` and `closeLine` on the configured vault and chain, with capped gas, and only if the calldata matches the fingerprint taken at the dry run (`agent/src/signer.ts`). Owner functions are refused.
 - Every signed call is then checked again by the vault.
 

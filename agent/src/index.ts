@@ -31,6 +31,8 @@ export interface Env {
   EXPLORER_URL?: string;
   ADMIN_TOKEN: string;
   DAEMON_SECRET: string;
+  /** Service binding to the signer Worker (preferred: the signer then needs no public URL). */
+  SIGNER?: { fetch: typeof fetch };
   SIGNER_URL?: string;
   SIGNER_TOKEN?: string;
   /** Development only: sign in-process instead of calling the signer Worker. */
@@ -75,6 +77,11 @@ function client(env: Env) {
 }
 
 function signer(env: Env): Signer {
+  if (env.SIGNER && env.SIGNER_TOKEN) {
+    // The host is ignored by a service binding; the request goes straight to the signer Worker.
+    const binding = env.SIGNER;
+    return remoteSigner("https://qagent-signer.internal", env.SIGNER_TOKEN, (input, init) => binding.fetch(input, init));
+  }
   if (env.SIGNER_URL && env.SIGNER_TOKEN) return remoteSigner(env.SIGNER_URL, env.SIGNER_TOKEN);
   if (env.AGENT_PRIVATE_KEY) {
     return localSigner(env.AGENT_PRIVATE_KEY as `0x${string}`, {
@@ -84,7 +91,7 @@ function signer(env: Env): Signer {
       maxGasPrice: 20_000_000_000n,
     });
   }
-  throw new Error("no signer configured: set SIGNER_URL + SIGNER_TOKEN");
+  throw new Error("no signer configured: add the SIGNER service binding (or SIGNER_URL) and SIGNER_TOKEN");
 }
 
 export function runTick(env: Env, source: string) {

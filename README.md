@@ -68,7 +68,7 @@ cd agent
 pnpm test        # 28 tests, including full runs against a local chain
 ```
 
-Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file, then `pnpm deploy:signer` and `pnpm deploy`.
+Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file (`wrangler secret bulk` takes them all from one JSON file), then `pnpm deploy:signer` and `pnpm deploy:agent`. The daemon reaches the signer through a service binding, so the signer has no public URL.
 
 ## The web app
 

@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "dev:signer": "wrangler dev -c wrangler.signer.toml --port 8788",
-    "deploy": "wrangler deploy",
+    "deploy:agent": "wrangler deploy",
     "deploy:signer": "wrangler deploy -c wrangler.signer.toml",
     "db:init": "wrangler d1 execute qagent --remote --file schema.sql",
     "db:init:local": "wrangler d1 execute qagent --local --file schema.sql",

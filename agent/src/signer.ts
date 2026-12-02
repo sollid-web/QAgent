@@ -104,7 +104,14 @@ export function remoteSigner(url: string, token: string, fetchFn: typeof fetch =
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const json = (await res.json()) as { error?: string; address?: Address; signed?: Hex };
+    const text = await res.text();
+    let json: { error?: string; address?: Address; signed?: Hex };
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // e.g. a Cloudflare error page instead of the signer's JSON
+      throw new SignerRefused(`signer unreachable (HTTP ${res.status}: ${text.slice(0, 60).trim()})`);
+    }
     if (!res.ok) throw new SignerRefused(json.error ?? `signer HTTP ${res.status}`);
     return json;
   };

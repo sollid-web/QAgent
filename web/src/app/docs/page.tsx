@@ -106,7 +106,7 @@ export default function DocsPage() {
                   <tr>
                     <td><strong>Signer</strong></td>
                     <td><code>agent/src/signer-worker.ts</code> (separate Worker)</td>
-                    <td>Holds the agent key. Signs only <code>pay</code>, <code>openLine</code>, <code>extendLine</code> and <code>closeLine</code> on the vault, on Aevum, with capped gas, and only if the call is exactly the one the dry run approved. Never an owner function.</td>
+                    <td>Holds the agent key and has no public URL: only the daemon reaches it, through a Cloudflare service binding. Signs only <code>pay</code>, <code>openLine</code>, <code>extendLine</code> and <code>closeLine</code> on the vault, on Aevum, with capped gas, and only if the call is exactly the one the dry run approved. Never an owner function.</td>
                   </tr>
                   <tr>
                     <td><strong>Web app</strong></td>
@@ -259,12 +259,12 @@ npx wrangler d1 create qagent                 # put the id in wrangler.toml
 pnpm db:init
 npx wrangler secret put AGENT_PRIVATE_KEY -c wrangler.signer.toml
 npx wrangler secret put SIGNER_TOKEN -c wrangler.signer.toml
-pnpm deploy:signer                            # put its URL in wrangler.toml (SIGNER_URL)
+pnpm deploy:signer                            # no public URL: reached by service binding
 npx wrangler secret put SIGNER_TOKEN          # same value as above
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put DAEMON_SECRET
 npx wrangler secret put ANTHROPIC_API_KEY     # optional: AI invoice reading
-pnpm deploy
+pnpm deploy:agent
 `}</Code>
             <h3>3. The web app (Vercel)</h3>
             <p>

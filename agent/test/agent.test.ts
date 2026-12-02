@@ -5,7 +5,8 @@ import { encodeFunctionData, getAddress, type Address } from "viem";
 import { payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { handle, runTick, type Env } from "../src/index";
 import { extractInvoice, parseByRules, validate } from "../src/extract";
-import { checkSignRequest, payDigest, SignerRefused } from "../src/signer";
+import { checkSignRequest, payDigest, remoteSigner, SignerRefused } from "../src/signer";
+import signerWorker from "../src/signer-worker";
 import { addr, clients, deploy, KEYS, memoryDb, startAnvil } from "./helpers";
 
 const SUPPLIER = "Adebayo Foods Ltd";
@@ -211,6 +212,27 @@ describe("daemon against a local chain", () => {
     for (const kind of ["READ", "POLICY", "SIGN", "EXEC", "BLOCK", "APPROVAL"]) {
       assert.ok(ev.log.some((l) => l.kind === kind), `log has ${kind}`);
     }
+  });
+
+  it("pays through the real signer Worker over a service binding, with no public URL", async () => {
+    const signerEnv = { AGENT_PRIVATE_KEY: KEYS.agent, SIGNER_TOKEN: "tok", CHAIN_ID: "31337", VAULT_ADDRESS: vault };
+    const binding = { fetch: ((input: RequestInfo | URL, init?: RequestInit) => signerWorker.fetch(new Request(input, init), signerEnv)) as typeof fetch };
+    const viaBinding: Env = { ...env, AGENT_PRIVATE_KEY: undefined, SIGNER: binding, SIGNER_TOKEN: "tok", SIGNER_URL: "not a url" };
+    const health = (await (await handle(new Request("http://agent/api/health"), viaBinding)).json()) as { signer?: string; signerError?: string };
+    assert.equal(health.signer, addr(KEYS.agent), health.signerError);
+    await post({ text: `From: ${SUPPLIER}\nInvoice: INV-B1\nPay to: ${addr(KEYS.supplier)}\nAmount: 3` });
+    const r = await runTick(viaBinding, "test");
+    assert.ok(r.paid >= 1, r.outcome);
+    const inv = await statusOf("INV-B1");
+    assert.equal(inv.status, "paid", inv.reason);
+    // a wrong token is refused by the signer itself
+    const bad = await handle(new Request("http://agent/api/health"), { ...viaBinding, SIGNER_TOKEN: "wrong" });
+    assert.match(((await bad.json()) as { signerError: string }).signerError, /unauthorised/);
+  });
+
+  it("explains a non-JSON reply from the signer (e.g. a Cloudflare error page)", async () => {
+    const page = (async () => new Response("error code: 1042\n", { status: 404 })) as unknown as typeof fetch;
+    await assert.rejects(remoteSigner("https://x.example", "t", page).address(), /signer unreachable \(HTTP 404: error code: 1042\)/);
   });
 
   it("only runs a tick with the daemon secret", async () => {

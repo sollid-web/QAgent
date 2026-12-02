@@ -1,9 +1,12 @@
-# QAgent signer: holds the agent key, signs only QAgentVault.pay(...).
+# QAgent signer: holds the agent key, signs only QAgentVault pay / openLine / extendLine / closeLine.
 # Secrets: AGENT_PRIVATE_KEY (a fresh test-only key), SIGNER_TOKEN (same value as the daemon's)
+# No public URL: only the qagent Worker reaches it, through its service binding.
 name = "qagent-signer"
 main = "src/signer-worker.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
 
 [vars]
 CHAIN_ID = "44005"
