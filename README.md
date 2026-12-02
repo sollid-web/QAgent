@@ -74,6 +74,7 @@ Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and 
 
 | Page | Who | What |
 |---|---|---|
+| `/try` Try it | anyone, no wallet | Pick a tricky invoice (changed bank details, hidden instructions for the AI, a look-alike name, an invoice already paid, too large) and ask the **live vault** whether it would pay: a free read of its `check()`, nothing sent. Then play rider and merchant offline and try to replay, overdraw, forge or edit a voucher. |
 | `/` Dashboard | owner | Balances (free vs reserved for vouchers), spent today, daemon heartbeat, approvals waiting, pause switch, invoices and the agent's decision log. Paste an invoice for the agent to read. |
 | `/rules` | owner | Register payees (Confirmation of Payee), set limits, allow the agent key, open and close voucher lines. |
 | `/rider` | rider's phone | Creates a voucher key on the phone, signs vouchers offline, shows them as a QR code. |

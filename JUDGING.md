@@ -16,6 +16,8 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 
 ---
 
+**Fastest way in:** open the app's **Try it** page. No wallet needed: try to trick the agent against the live vault, then try to cheat an offline voucher.
+
 ## Innovation and originality (20)
 
 - **Offline vouchers with a guarantee.** The other offline designs we found sign a payment on the phone and hope the money is still there at settlement. QAgent reserves money **per merchant** in the vault before any voucher exists, so a merchant can check a voucher on its own phone, with no connection, and know it will be paid. See [Offline vouchers](web/src/app/docs/page.tsx) on the Docs page and *Double spending offline* in [SECURITY.md](SECURITY.md).
@@ -44,6 +46,8 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 - **What's still needed for real use** is listed honestly: mainnet stablecoin and cash-out, audit, multisig owner, hardware-backed rider keys. [Docs → Limits and trade-offs](web/src/app/docs/page.tsx)
 
 ## User experience and presentation (15)
+
+- **Try it page for anyone:** no wallet, no setup. Seven tricky invoices checked live against the vault on Aevum, and an offline voucher sandbox with five ways to cheat, each refused with a plain reason.
 
 - **Owner:** one dashboard for balances, approvals, the pause switch, invoices and the agent's decision log; rules and lines on one page.
 - **Rider and merchant:** phone-first pages that work with no connection: sign, show a QR code, scan, a clear green "Good voucher" or red "Don't accept" with the reason, then one tap to redeem when back online. The app pays the gas.

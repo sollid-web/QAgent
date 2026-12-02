@@ -81,3 +81,13 @@ export const repoUrl = (process.env.NEXT_PUBLIC_REPO_URL?.trim() || "https://git
 
 /** The QAgent daemon (Cloudflare Worker), for its status, log and invoice queue. */
 export const agentUrl = (process.env.NEXT_PUBLIC_AGENT_URL?.trim() || "").replace(/\/+$/, "");
+
+/**
+ * The "Try it" page's demo supplier: a payee registered on the vault, under this exact name, and
+ * an invoice reference the agent has already paid. All public. Defaults match the live deployment.
+ */
+export const demo = {
+  payee: address(process.env.NEXT_PUBLIC_DEMO_PAYEE) ?? ("0xbcf438F0b8b6158A4F5eAc90D47edFf086E879c5" as Address),
+  payeeName: process.env.NEXT_PUBLIC_DEMO_PAYEE_NAME?.trim() || "Mama Nkechi Provisions",
+  paidRef: process.env.NEXT_PUBLIC_DEMO_PAID_REF?.trim() || "MNP-001",
+};
