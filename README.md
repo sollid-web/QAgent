@@ -104,7 +104,7 @@ forge coverage --ir-minimum --report summary    # 100% branches on QAgentVault
 
 | Contract | Address on Aevum testnet |
 |---|---|
-| QAgentVault | [`0xC41f8D75a47CDf2197e6909F05ec79d59561382b`](https://explorer-test.qday.info/address/0xC41f8D75a47CDf2197e6909F05ec79d59561382b) (deploy tx [`0xafd0…5f90`](https://explorer-test.qday.info/tx/0xafd06eaa23a07c411a5cb2e7c98a9caa3ded5f2d08ccb8bd078ae1dffa2b5f90), block 4616341) |
+| QAgentVault | [`0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) (deploy tx [`0xd12e…f09d`](https://explorer-test.qday.info/tx/0xd12e73a2d06b0c9b3d80541493899762724146316de872c4b16a24acbb60f09d), block 4641232) |
 | tUSD8 | `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
 ## Credits

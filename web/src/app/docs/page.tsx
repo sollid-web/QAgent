@@ -6,8 +6,8 @@ import { repoUrl } from "@/lib/env";
 export const metadata: Metadata = { title: "Docs" };
 
 const EXPLORER = "https://explorer-test.qday.info";
-const VAULT = "0xC41f8D75a47CDf2197e6909F05ec79d59561382b";
-const DEPLOY_TX = "0xafd06eaa23a07c411a5cb2e7c98a9caa3ded5f2d08ccb8bd078ae1dffa2b5f90";
+const VAULT = "0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62";
+const DEPLOY_TX = "0xd12e73a2d06b0c9b3d80541493899762724146316de872c4b16a24acbb60f09d";
 const HACKATHON_URL = "https://dorahacks.io/hackathon/qday/detail";
 
 const sections = [
@@ -195,7 +195,7 @@ export default function DocsPage() {
                   <tr>
                     <th scope="row">Deploy transaction</th>
                     <td>
-                      <a href={`${EXPLORER}/tx/${DEPLOY_TX}`} target="_blank" rel="noreferrer"><code>{DEPLOY_TX.slice(0, 10)}…{DEPLOY_TX.slice(-6)}</code></a>, block 4616341
+                      <a href={`${EXPLORER}/tx/${DEPLOY_TX}`} target="_blank" rel="noreferrer"><code>{DEPLOY_TX.slice(0, 10)}…{DEPLOY_TX.slice(-6)}</code></a>, block 4641232
                     </td>
                   </tr>
                   <tr>
