@@ -190,6 +190,21 @@ export default function RiderPage() {
                   if (sealed) setKey(await unsealKey(sealed, pin));
                   else await protect(pin);
                 }}
+                onForget={
+                  sealed
+                    ? () => {
+                        try {
+                          localStorage.removeItem(SEALED);
+                          localStorage.removeItem(LINES);
+                        } catch {
+                          /* ignore */
+                        }
+                        setSealed(null);
+                        setKey(null);
+                        setSavedLines({});
+                      }
+                    : undefined
+                }
               />
             ) : (
               <div className="form">
@@ -282,7 +297,16 @@ export default function RiderPage() {
 }
 
 /** Create, protect or unlock the voucher key with a PIN. Works offline. */
-function KeyGate({ mode, onPin }: { mode: "create" | "protect" | "unlock"; onPin: (pin: string) => Promise<void> }) {
+function KeyGate({
+  mode,
+  onPin,
+  onForget,
+}: {
+  mode: "create" | "protect" | "unlock";
+  onPin: (pin: string) => Promise<void>;
+  onForget?: () => void;
+}) {
+  const [forgetting, setForgetting] = useState(false);
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
   const [busy, setBusy] = useState(false);
@@ -352,6 +376,27 @@ function KeyGate({ mode, onPin }: { mode: "create" | "protect" | "unlock"; onPin
       </button>
       {error && <p className="err">{error}</p>}
       {setting && <p className="faint">Longer is safer. If you forget it, the business owner opens new lines for a new key.</p>}
+      {onForget &&
+        (forgetting ? (
+          <div className="card info" style={{ padding: 14 }}>
+            <p>
+              Start over with a new key? This phone&apos;s current key is deleted and can&apos;t be recovered. Vouchers already given to
+              merchants still count. The business owner has to approve the new key and open lines for it.
+            </p>
+            <div className="row" style={{ gap: 10, marginTop: 10 }}>
+              <button type="button" className="btn small warn" onClick={onForget}>
+                Delete key and start over
+              </button>
+              <button type="button" className="btn small ghost" onClick={() => setForgetting(false)}>
+                Keep it
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="btn small ghost" onClick={() => setForgetting(true)}>
+            Forgot your PIN?
+          </button>
+        ))}
     </div>
   );
 }
