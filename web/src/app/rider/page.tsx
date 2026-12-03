@@ -308,6 +308,7 @@ function KeyGate({
 }) {
   const [forgetting, setForgetting] = useState(false);
   const [pin, setPin] = useState("");
+  const [show, setShow] = useState(false);
   const [again, setAgain] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -356,9 +357,14 @@ function KeyGate({
         {setting ? "Choose a PIN or passphrase" : "PIN"}
         <input
           className="field"
-          type="password"
-          inputMode={setting ? "text" : "text"}
-          autoComplete={setting ? "new-password" : "current-password"}
+          type={show ? "text" : "password"}
+          name="qagent-voucher-pin"
+          autoComplete="off"
+          data-1p-ignore
+          data-lpignore="true"
+          spellCheck={false}
+          autoCapitalize="none"
+          autoCorrect="off"
           value={pin}
           onChange={(e) => setPin(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && !setting && pin && go()}
@@ -367,9 +373,12 @@ function KeyGate({
       {setting && (
         <label>
           Repeat it
-          <input className="field" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+          <input className="field" type={show ? "text" : "password"} name="qagent-voucher-pin-again" autoComplete="off" data-1p-ignore data-lpignore="true" spellCheck={false} autoCapitalize="none" autoCorrect="off" value={again} onChange={(e) => setAgain(e.target.value)} />
         </label>
       )}
+      <label className="faint" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Show what I typed
+      </label>
       {setting && pin && problem && <p className="faint">{problem}</p>}
       <button type="button" className="btn big" disabled={busy || !pin || Boolean(problem) || waiting > 0} onClick={go}>
         {busy ? "Working…" : waiting > 0 ? `Try again in ${waiting}s` : mode === "create" ? "Create voucher key" : mode === "protect" ? "Protect with PIN" : "Unlock"}
