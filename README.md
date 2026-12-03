@@ -82,6 +82,16 @@ Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and 
 
 The merchant's offline check: the signature is from the line's rider key, the voucher is for this merchant and vault, it hasn't been accepted before, the line doesn't end within 6 hours, and the amount fits in *limit − already paid − accepted but not yet redeemed*. If the rider also redeems vouchers the merchant never saw, those pay the merchant too, so the merchant always receives at least what it accepted.
 
+### Set up a live voucher line in one command
+
+With `~/.qagent.env` holding `V`, `RPC`, `ACCOUNT`, `AGENT_URL`, `RIDER` (the address the Rider page shows) and `MERCHANT`:
+
+```bash
+./scripts/voucher-line.sh
+```
+
+It asks once for your keystore password and the agent's admin token, sets the agent's line limits, approves the merchant and rider, asks the agent to keep a line open, and waits until the agent has opened it on-chain. Re-running it only changes what differs.
+
 ### Run everything locally
 
 ```bash

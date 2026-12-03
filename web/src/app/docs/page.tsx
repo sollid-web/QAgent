@@ -224,7 +224,7 @@ cd QAgent
 make install
 
 # tests: 58 unit tests + 6 invariants (100% branch coverage of the vault),
-#        19 agent / signer / voucher tests
+#        35 agent, signer, voucher, keystore and line-manager tests
 cd contracts && forge test && cd ..
 cd agent && pnpm test && cd ..
 `}</Code>
