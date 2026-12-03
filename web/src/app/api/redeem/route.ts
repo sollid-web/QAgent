@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { BaseError, createPublicClient, createWalletClient, http, isHex, type Hex } from "viem";
+import { BaseError, createPublicClient, createWalletClient, formatEther, http, isHex, type Hex } from "viem";
 import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import {
   aevumFork,
+  aevumTestnet,
   decodeVoucher,
   isAnvilAccount,
   localAnvil,
@@ -57,6 +58,19 @@ function clientIp(req: Request): string {
 }
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+/** Who pays the gas, and how much is left: so the operator knows when to top it up. */
+export async function GET() {
+  const account = relayer(aevumTestnet.id);
+  if (!account) return NextResponse.json({ configured: false });
+  try {
+    const client = createPublicClient({ chain: aevumTestnet, transport: http() });
+    const wei = await client.getBalance({ address: account.address });
+    return NextResponse.json({ configured: true, address: account.address, gas: `${formatEther(wei)} tQDAY`, low: wei < 10n ** 16n });
+  } catch {
+    return NextResponse.json({ configured: true, address: account.address, gas: "unknown (RPC unreachable)" });
+  }
+}
 
 export async function POST(req: Request) {
   if (limited(clientIp(req), PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute.", 429);
