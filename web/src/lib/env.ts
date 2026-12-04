@@ -1,4 +1,4 @@
-import { isAddress, type Address, type Chain } from "viem";
+import { getAddress, isAddress, type Address, type Chain } from "viem";
 import { aevumFork, aevumTestnet, localAnvil } from "@aevum-kit/aevum";
 
 export type NetworkKey = "aevum" | "fork" | "local";
@@ -18,7 +18,11 @@ export interface Network {
   hasExplorer: boolean;
 }
 
-const address = (v: string | undefined): Address | undefined => (v && isAddress(v.trim()) ? (v.trim() as Address) : undefined);
+// Forgiving about what gets pasted into Vercel: spaces, quotes, any letter case.
+const address = (v: string | undefined): Address | undefined => {
+  const t = v?.trim().replace(/^["']|["']$/g, "").trim();
+  return t && isAddress(t, { strict: false }) ? getAddress(t) : undefined;
+};
 const block = (v: string | undefined): bigint | undefined => (v && /^\d+$/.test(v.trim()) ? BigInt(v.trim()) : undefined);
 
 // NEXT_PUBLIC_* values must be written out in full so Next.js can inline them into the browser bundle.
