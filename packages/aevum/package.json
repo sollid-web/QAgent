@@ -10,5 +10,8 @@
   },
   "peerDependencies": {
     "viem": "^2.57.0"
+  },
+  "dependencies": {
+    "ox": "0.14.59"
   }
 }

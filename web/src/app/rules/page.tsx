@@ -229,7 +229,7 @@ function Agents({ isOwner }: { isOwner: boolean }) {
     contracts: isAddress(addr) ? [{ address: v.vault!, abi: qagentVaultAbi, functionName: "isAgent", args: [addr], chainId: v.chainId }] : [],
     query: { enabled: isAddress(addr) },
   });
-  const isAgent = check.data?.[0]?.result as boolean | undefined;
+  const isAgent = (check.data as readonly { result?: unknown }[] | undefined)?.[0]?.result as boolean | undefined;
   return (
     <div className="card">
       <h2>Agent key</h2>
@@ -308,7 +308,7 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
           </thead>
           <tbody>
             {merchants.map((m, i) => {
-              const l = reads.data?.[i]?.result as readonly [Address, bigint, bigint, bigint, bigint, boolean] | undefined;
+              const l = (reads.data as readonly { result?: unknown }[] | undefined)?.[i]?.result as readonly [Address, bigint, bigint, bigint, bigint, boolean] | undefined;
               if (!l || l[2] === 0n) return null;
               const [iss, exp, lim, red, id, byAgent] = l;
               const ended = Number(exp) < now;
@@ -402,8 +402,8 @@ function AgentLines({ isOwner }: { isOwner: boolean }) {
     ],
     query: { enabled: Boolean(v.vault), refetchInterval: 15_000 },
   });
-  const policy = pol.data?.[0]?.result as readonly [bigint, bigint, bigint] | undefined;
-  const agentReserved = pol.data?.[1]?.result as bigint | undefined;
+  const policy = (pol.data as readonly { result?: unknown }[] | undefined)?.[0]?.result as readonly [bigint, bigint, bigint] | undefined;
+  const agentReserved = (pol.data as readonly { result?: unknown }[] | undefined)?.[1]?.result as bigint | undefined;
   const [maxLine, setMaxLine] = useState("");
   const [maxTotal, setMaxTotal] = useState("");
   const [days, setDays] = useState("");

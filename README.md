@@ -39,7 +39,7 @@ The agent's key can only call `pay()`, and every call must pass:
 
 The owner opens a **credit line** for one merchant, bound to one issuer key (for example a rider's phone), with a limit and an expiry. That money is **reserved**: the agent can't spend it and the owner can't withdraw it until the line expires.
 
-The issuer signs EIP-712 vouchers with no internet connection. The merchant checks the signature and the line's remaining balance locally. Because a line pays only its own merchant, the merchant sees every voucher that can draw on it, so it can refuse one that would overdraw the line. Later, anyone (the merchant, a relayer or the rider) submits the voucher with `redeem()`, and the money always goes to the merchant.
+The rider signs EIP-712 vouchers with no internet connection, using a **passkey**: a key made inside the phone's secure chip that never leaves it, and that signs only after the rider's fingerprint, face or screen lock. The vault verifies the passkey's WebAuthn signature on-chain (P-256), and phones without passkeys can fall back to a PIN-encrypted key. The merchant checks the signature and the line's remaining balance locally. Because a line pays only its own merchant, the merchant sees every voucher that can draw on it, so it can refuse one that would overdraw the line. Later, anyone (the merchant, a relayer or the rider) submits the voucher with `redeem()`, and the money always goes to the merchant.
 
 Pausing the agent does **not** stop redemption: that's the merchant's guarantee. The owner's worst case is capped at the line's limit.
 
@@ -77,7 +77,7 @@ Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and 
 | `/try` Try it | anyone, no wallet | Pick a tricky invoice (changed bank details, hidden instructions for the AI, a look-alike name, an invoice already paid, too large) and ask the **live vault** whether it would pay: a free read of its `check()`, nothing sent. Then play rider and merchant offline and try to replay, overdraw, forge or edit a voucher. |
 | `/` Dashboard | owner | Balances (free vs reserved for vouchers), spent today, daemon heartbeat, approvals waiting, pause switch, invoices and the agent's decision log. Paste an invoice for the agent to read. |
 | `/rules` | owner | Register payees (Confirmation of Payee), set limits, allow the agent key, open and close voucher lines. |
-| `/rider` | rider's phone | Creates a voucher key on the phone, signs vouchers offline, shows them as a QR code. |
+| `/rider` | rider's phone | Creates a passkey on the phone (or a PIN key), signs vouchers offline with a fingerprint, shows them as a QR code or shares them by any messaging app. |
 | `/merchant` | merchant's phone | Saves its line while online; scans and checks vouchers offline; redeems them through `/api/redeem` (the app pays the gas) when back online. |
 
 The merchant's offline check: the signature is from the line's rider key, the voucher is for this merchant and vault, it hasn't been accepted before, the line doesn't end within 6 hours, and the amount fits in *limit − already paid − accepted but not yet redeemed*. If the rider also redeems vouchers the merchant never saw, those pay the merchant too, so the merchant always receives at least what it accepted.
@@ -111,7 +111,7 @@ forge test --match-contract QAgentVault -vv     # unit, edge and invariant tests
 forge coverage --ir-minimum --report summary    # 100% branches on QAgentVault
 ```
 
-47 unit tests with **100% branch coverage** of `QAgentVault`, plus 6 invariants checked over 128,000 random calls each (reserved money is always backed and never spent or withdrawn, vouchers never overpay a line, the agent stays within its daily cap and reserve budget, an attacker never gains funds or a role). Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
+58 unit tests with **100% branch coverage** of `QAgentVault`, plus 6 invariants checked over 128,000 random calls each (reserved money is always backed and never spent or withdrawn, vouchers never overpay a line, the agent stays within its daily cap and reserve budget, an attacker never gains funds or a role). Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
 
 | Contract | Address on Aevum testnet |
 |---|---|

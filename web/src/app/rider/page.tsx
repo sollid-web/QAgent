@@ -1,7 +1,11 @@
 "use client";
 
 import {
+  createPasskeyRider,
   encodeVoucher,
+  passkeyPublicKey,
+  signVoucherWithPasskey,
+  type PasskeyRider,
   isSealedKey,
   pinProblem,
   qagentVaultAbi,
@@ -31,6 +35,10 @@ const ISSUED = "qagent:rider:issued";
 const MERCHANTS = "qagent:rider:merchants";
 /** Line ids per merchant, saved while online so the rider can still sign offline. */
 const LINES = "qagent:rider:lines";
+/** The rider's passkey: only its id and public key. The private key never leaves the phone's chip. */
+const PASSKEY = "qagent:rider:passkey";
+
+const passkeysSupported = () => typeof window !== "undefined" && "PublicKeyCredential" in window && window.isSecureContext;
 
 export default function RiderPage() {
   const { vault, chainId, net } = useVault();
@@ -39,6 +47,9 @@ export default function RiderPage() {
   const [key, setKey] = useState<Hex | null>(null);
   const [sealed, setSealed] = useState<SealedKey | null>(null);
   const [legacy, setLegacy] = useState<Hex | null>(null);
+  const [passkey, setPasskey] = useState<PasskeyRider | null>(null);
+  const [usePin, setUsePin] = useState(false);
+  const [canPasskey, setCanPasskey] = useState(false);
   const [merchant, setMerchant] = useState("");
   const [amount, setAmount] = useState("");
   const [issued, setIssued] = useState<Voucher[]>([]);
@@ -48,6 +59,8 @@ export default function RiderPage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    setPasskey(store.get<PasskeyRider | null>(PASSKEY, null));
+    setCanPasskey(passkeysSupported());
     const s = store.get<unknown>(SEALED, null);
     setSealed(isSealedKey(s) ? s : null);
     const k = store.get<string | null>(LEGACY_KEY, null);
@@ -59,7 +72,7 @@ export default function RiderPage() {
   }, []);
 
   const account = useMemo(() => (key ? privateKeyToAccount(key) : null), [key]);
-  const myAddress = account?.address ?? sealed?.address ?? (legacy ? privateKeyToAccount(legacy).address : undefined);
+  const myAddress = passkey?.address ?? account?.address ?? sealed?.address ?? (legacy ? privateKeyToAccount(legacy).address : undefined);
 
   // Lock again after a while without signing.
   const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -73,6 +86,28 @@ export default function RiderPage() {
       if (lockTimer.current) clearTimeout(lockTimer.current);
     };
   }, [key, touch]);
+
+  const [making, setMaking] = useState(false);
+  async function makePasskey() {
+    setError(null);
+    setMaking(true);
+    try {
+      const p = await createPasskeyRider("QAgent rider");
+      store.set(PASSKEY, p);
+      try {
+        localStorage.removeItem(LINES);
+      } catch {
+        /* ignore */
+      }
+      setSavedLines({});
+      setPasskey(p);
+      setKey(null);
+    } catch (e) {
+      setError(friendly(e));
+    } finally {
+      setMaking(false);
+    }
+  }
 
   async function protect(pin: string) {
     const pk = legacy ?? generatePrivateKey();
@@ -114,12 +149,15 @@ export default function RiderPage() {
   }, [lineForMe, l, merchant, savedLines]);
   const lineId = isAddress(merchant) ? savedLines[getAddress(merchant).toLowerCase()] : undefined;
 
+  const [signing, setSigning] = useState(false);
   async function sign() {
-    if (!account || !vault) return;
+    if ((!account && !passkey) || !vault) return;
     setError(null);
+    setSigning(true);
     try {
       if (!lineId) throw new Error("Go online once with this merchant entered, so this phone can save their line.");
-      const v = await signVoucher(account, { chainId, vault, merchant: getAddress(merchant), amount: toUnits(amount), lineId });
+      const args = { chainId, vault, merchant: getAddress(merchant), amount: toUnits(amount), lineId };
+      const v = passkey ? await signVoucherWithPasskey(passkey, args) : await signVoucher(account!, args);
       const list = [v, ...issued].slice(0, 50);
       store.set(ISSUED, list);
       setIssued(list);
@@ -129,9 +167,11 @@ export default function RiderPage() {
       setCurrent(v);
       setAmount("");
       setCopied(false);
-      touch();
+      if (!passkey) touch();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendly(e));
+    } finally {
+      setSigning(false);
     }
   }
 
@@ -183,7 +223,26 @@ export default function RiderPage() {
         <div className="grid-2">
           <div className="card">
             <h2>New voucher</h2>
-            {!account ? (
+            {!account && !passkey && !usePin && !legacy ? (
+              <div className="form">
+                <p className="sub">
+                  {sealed
+                    ? "This phone has a PIN key. You can switch to a passkey: a new key kept in the phone's secure chip, unlocked by your fingerprint."
+                    : "Make this phone's voucher key. It's a passkey: created inside the phone's secure chip, it never leaves it, and every voucher needs your fingerprint, face or screen lock. Works with no signal."}
+                </p>
+                {canPasskey ? (
+                  <button type="button" className="btn big" disabled={making} onClick={makePasskey}>
+                    {making ? "Waiting for your fingerprint…" : sealed ? "Switch to a passkey" : "Create passkey"}
+                  </button>
+                ) : (
+                  <p className="faint">This browser can&apos;t make passkeys. Use a PIN instead.</p>
+                )}
+                {error && <p className="err">{error}</p>}
+                <button type="button" className="btn ghost small" onClick={() => setUsePin(true)}>
+                  {sealed ? "Unlock my PIN key instead" : "Use a PIN instead"}
+                </button>
+              </div>
+            ) : !account && !passkey ? (
               <KeyGate
                 mode={sealed ? "unlock" : legacy ? "protect" : "create"}
                 onPin={async (pin) => {
@@ -238,38 +297,57 @@ export default function RiderPage() {
                 <button
                   type="button"
                   className="btn big"
-                  disabled={!vault || !isAddress(merchant) || !lineId || !(Number(amount) > 0)}
+                  disabled={signing || !vault || !isAddress(merchant) || !lineId || !(Number(amount) > 0)}
                   onClick={sign}
                 >
-                  Sign voucher
+                  {signing ? (passkey ? "Waiting for your fingerprint…" : "Signing…") : passkey ? "Sign with fingerprint" : "Sign voucher"}
                 </button>
                 {error && <p className="err">{error}</p>}
-                <button type="button" className="btn ghost small" onClick={() => setKey(null)}>
-                  Lock
-                </button>
+                {!passkey && (
+                  <button type="button" className="btn ghost small" onClick={() => setKey(null)}>
+                    Lock
+                  </button>
+                )}
               </div>
             )}
           </div>
 
           <div className="stack">
-            {myAddress && (
+            {passkey ? (
               <div className="card">
                 <h2>This phone&apos;s voucher key</h2>
-                <p className="sub">Give this address to the business owner. They open a line for each merchant with it.</p>
-                <code style={{ overflowWrap: "anywhere" }}>{myAddress}</code>
-                <div style={{ marginTop: 10 }}>
-                  <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(myAddress)}>
-                    Copy address
+                <p className="sub">A passkey. Give this key to the business owner; they register it and open a line for each merchant.</p>
+                <code style={{ overflowWrap: "anywhere", fontSize: 12 }}>{passkeyPublicKey(passkey)}</code>
+                <div className="row" style={{ marginTop: 10, gap: 10 }}>
+                  <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(passkeyPublicKey(passkey))}>
+                    Copy key
                   </button>
                 </div>
                 <p className="faint" style={{ marginTop: 10 }}>
-                  {sealed
-                    ? "The key is encrypted with your PIN on this phone and locks after 10 minutes without signing. "
-                    : "This key isn't protected by a PIN yet. "}
-                  Test networks only. Lines should stay small: a phone that's lost unlocked, or a weak PIN, puts at most the lines for this key at
-                  risk.
+                  Voucher address {short(passkey.address)}. The private key is inside this phone&apos;s secure chip and can&apos;t be copied, even by
+                  this app; each voucher needs your fingerprint, face or screen lock. Test networks only.
                 </p>
               </div>
+            ) : (
+              myAddress && (
+                <div className="card">
+                  <h2>This phone&apos;s voucher key</h2>
+                  <p className="sub">Give this address to the business owner. They open a line for each merchant with it.</p>
+                  <code style={{ overflowWrap: "anywhere" }}>{myAddress}</code>
+                  <div style={{ marginTop: 10 }}>
+                    <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(myAddress)}>
+                      Copy address
+                    </button>
+                  </div>
+                  <p className="faint" style={{ marginTop: 10 }}>
+                    {sealed
+                      ? "The key is encrypted with your PIN on this phone and locks after 10 minutes without signing. "
+                      : "This key isn't protected by a PIN yet. "}
+                    Test networks only. Lines should stay small: a phone that&apos;s lost unlocked, or a weak PIN, puts at most the lines for this key
+                    at risk.
+                  </p>
+                </div>
+              )
             )}
             <div className="card">
               <h2>Issued on this phone</h2>
@@ -294,6 +372,15 @@ export default function RiderPage() {
       )}
     </main>
   );
+}
+
+/** Plain words for passkey errors (cancelled prompts, no screen lock). */
+function friendly(e: unknown): string {
+  const all = `${(e as Error)?.message ?? ""} ${String((e as { cause?: unknown })?.cause ?? "")}`;
+  if (/NotAllowed|cancel|timed out|denied/i.test(all)) return "Cancelled. Try again and confirm with your fingerprint, face or screen lock.";
+  if (/InvalidState/i.test(all)) return "This phone already has that passkey.";
+  if (/NotSupported|SecurityError/i.test(all)) return "This phone or browser can't use passkeys here. Use a PIN instead.";
+  return (e as Error)?.message || "Something went wrong.";
 }
 
 /** Create, protect or unlock the voucher key with a PIN. Works offline. */

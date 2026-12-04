@@ -32,7 +32,7 @@ export function useToken() {
     query: { enabled: Boolean(address) },
 
   });
-  const decimals = (meta.data?.[0]?.result as number | undefined) ?? 6;
-  const symbol = (meta.data?.[1]?.result as string | undefined) ?? "tUSD8";
+  const decimals = ((meta.data as readonly { result?: unknown }[] | undefined)?.[0]?.result as number | undefined) ?? 6;
+  const symbol = ((meta.data as readonly { result?: unknown }[] | undefined)?.[1]?.result as string | undefined) ?? "tUSD8";
   return { address, decimals, symbol, isLoading: fromCheckout.isLoading || meta.isLoading };
 }

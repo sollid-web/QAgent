@@ -168,7 +168,7 @@ function Approvals({ count, isOwner }: { count: bigint | undefined; isOwner: boo
     query: { enabled: Boolean(v.vault && ids.length), refetchInterval: 15_000 },
   });
   const pending = ids
-    .map((id, i) => ({ id, r: reqs.data?.[i]?.result as { payee: string; amount: bigint; status: number; createdAt: bigint } | undefined }))
+    .map((id, i) => ({ id, r: (reqs.data as readonly { result?: unknown }[] | undefined)?.[i]?.result as { payee: string; amount: bigint; status: number; createdAt: bigint } | undefined }))
     .filter(
       (x) =>
         x.r &&

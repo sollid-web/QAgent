@@ -11,7 +11,7 @@ QAgent moves money on behalf of a business, through an AI agent and through vouc
 | The business's tUSD8 | `QAgentVault`, split into **free** money (the agent can spend it within the rules; the owner can withdraw it) and **reserved** money (held for voucher lines; nobody can spend or withdraw it until the line ends) |
 | Owner key | The owner's wallet. Controls the rules. |
 | Agent key | The signer Worker only (`agent/src/signer-worker.ts`). The daemon never sees it. |
-| Rider keys | Each rider's phone, encrypted with a PIN (`packages/aevum/src/keystore.ts`) |
+| Rider keys | A **passkey** in each rider's phone: a P-256 key made in the phone's secure hardware that never leaves it, used only after a fingerprint, face or screen lock (`packages/aevum/src/passkey.ts`). Phones without passkeys can use a PIN-encrypted key instead (`packages/aevum/src/keystore.ts`). |
 | `ADMIN_TOKEN` | Cloudflare secret. Lets the owner add invoices and line targets through the API. |
 | Relayer key | Vercel secret. Pays gas for voucher redemption. Holds only a little tQDAY. |
 
@@ -66,9 +66,11 @@ On mainnet the owner should be a multisig or a smart account with a passkey.
 
 ### A rider's phone is lost or stolen
 
-- The voucher key is **encrypted with a PIN** (PBKDF2-SHA256 at 310,000 iterations, then AES-256-GCM, with the address bound as associated data). It locks after 10 minutes without signing, and repeated wrong PINs make the app wait longer and longer.
+- With a **passkey** (the default), the private key is inside the phone's secure chip. It can't be copied out, not even by our app, and every voucher needs the rider's fingerprint, face or screen lock. The vault checks this on-chain: a WebAuthn signature is accepted only with the user-present **and** user-verified flags set, for the voucher's own digest as the challenge (`QAgentVault.verifyPasskey`).
+- A passkey's issuer address is derived from its public key (`passkeyAddress`), so anyone may register a passkey (`registerPasskey`) without being able to claim someone else's address, and no ordinary ECDSA key can sign for it.
+- With a PIN key, the voucher key is **encrypted with a PIN** (PBKDF2-SHA256 at 310,000 iterations, then AES-256-GCM, with the address bound as associated data). It locks after 10 minutes without signing, and repeated wrong PINs make the app wait longer and longer.
 - Even unlocked, the key can only sign vouchers that **pay the merchants that have lines for it**. The thief gets goods from those merchants, never money to themselves, and at most what's left on those lines.
-- **Limit:** a line's rider can't be changed or revoked while the line is open. That's deliberate: merchants who already accepted vouchers rely on it. Keep lines small and short. A PIN stops someone who picks up the phone; it doesn't stop an attacker who copies the phone's storage and guesses a short PIN offline. A longer passphrase helps, and a hardware-backed key (passkey) is the next step.
+- **Limit:** a line's rider can't be changed or revoked while the line is open. That's deliberate: merchants who already accepted vouchers rely on it. Keep lines small and short. A PIN stops someone who picks up the phone; it doesn't stop an attacker who copies the phone's storage and guesses a short PIN offline. That's why passkeys are the default.
 
 ### Double spending offline
 
@@ -124,7 +126,7 @@ forge coverage --ir-minimum --report summary     # 100% of branches in QAgentVau
 cd ../agent && pnpm test                         # agent, signer, voucher, keystore, line manager
 ```
 
-- **47 unit tests** for `QAgentVault` (`QAgentVault.t.sol`, `QAgentVault.edges.t.sol`): every refusal path, with **100% branch coverage**.
+- **58 unit tests** for `QAgentVault` (`QAgentVault.t.sol`, `QAgentVault.edges.t.sol`, `QAgentVault.passkey.t.sol`): every refusal path, with **100% branch coverage**. The passkey tests sign real P-256 WebAuthn assertions and check that a missing fingerprint, another passkey, a changed amount, a wrong challenge or assertion type, bad indexes and ECDSA signatures are all refused, and that high-s signatures are accepted.
 - **6 invariants**, each checked over 128,000 random calls from owner, agent, rider, relayer and attacker (`QAgentVault.invariant.t.sol`):
   1. reserved money is always backed by the vault's balance,
   2. the reserve bookkeeping matches the open lines exactly, and so does the agent's share,
@@ -132,7 +134,8 @@ cd ../agent && pnpm test                         # agent, signer, voucher, keyst
   4. a merchant never receives more through vouchers than the limits it was granted,
   5. without the owner's approval, the agent never sends more than the daily cap in a day,
   6. the attacker never receives anything and never gains a role.
-- **33 agent tests**, including full runs against a local chain with the real contract: the daemon pays, holds and blocks invoices; the line manager opens, tops up, closes and refuses lines and raises alerts; offline vouchers signed the way the app signs them settle on-chain; the signer refuses owner functions; the PIN keystore refuses wrong PINs and tampering.
+- **33 agent tests**, including full runs against a local chain with the real contract: the daemon pays, holds and blocks invoices; the line manager opens, tops up, closes and refuses lines and raises alerts; offline vouchers signed the way the app signs them settle on-chain; the signer refuses owner functions; the PIN keystore refuses wrong PINs and tampering; a passkey voucher is checked offline the way the merchant's phone checks it, and registers and redeems against the real contract.
+- **Browser end-to-end** (Playwright with Chrome's virtual authenticator): create a passkey on /rider, the owner registers it and opens a line, both phones go offline, the rider signs with the "fingerprint", the merchant accepts it offline and refuses a tampered copy, then redeems through the relayer once online.
 
 ## Reporting a problem
 

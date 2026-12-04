@@ -4,6 +4,8 @@
 #   ./scripts/voucher-line.sh
 #
 # Reads addresses from ~/.qagent.env (or $QAGENT_ENV): V, RPC, ACCOUNT, AGENT_URL, RIDER, MERCHANT.
+# RIDER can be a rider address (PIN key) or a passkey public key as shown on /rider (0x + 128 hex);
+# a passkey is registered on the vault first.
 # Asks once for your keystore password and the agent's ADMIN_TOKEN, then:
 #   1. lets the agent manage lines (setLinePolicy) within small limits,
 #   2. approves MERCHANT and RIDER for agent lines,
@@ -58,6 +60,16 @@ send() {
 }
 
 echo "1. Owner settings on the vault"
+# RIDER is either an address (PIN key) or a passkey's public key (0x + 128 hex, from /rider).
+if [[ "$RIDER" =~ ^0x[0-9a-fA-F]{128}$ ]]; then
+  R="${RIDER,,}"; PK_X="0x${R:2:64}"; PK_Y="0x${R:66:64}"
+  RIDER="$(call "passkeyAddress(bytes32,bytes32)(address)" "$PK_X" "$PK_Y")"
+  if [ "$(call "passkeys(address)(bytes32,bytes32)" "$RIDER" | head -1)" = "$PK_X" ]; then
+    echo "  · passkey already registered ($RIDER)"
+  else
+    send "passkey registered: $RIDER" "registerPasskey(bytes32,bytes32)" "$PK_X" "$PK_Y"
+  fi
+fi
 policy="$(call "linePolicy()(uint128,uint128,uint64)" | awk '{print $1}' | paste -sd, -)"
 if [ "$policy" = "$MAX_PER_LINE,$MAX_AGENT_RESERVED,$MAX_DURATION" ]; then
   echo "  · line limits already set"
@@ -99,8 +111,8 @@ for _ in $(seq 1 36); do
     echo
     echo "Next, on the phones:"
     echo "  merchant: /merchant → enter $MERCHANT → Save line to this phone"
-    echo "  rider:    /rider → unlock → enter the merchant → wait a second"
-    echo "  then airplane mode on both, sign, scan, accept; back online, Redeem."
+    echo "  rider:    /rider → enter the merchant → wait a second"
+    echo "  then airplane mode on both, sign with your fingerprint, scan, accept; back online, Redeem."
     exit 0
   fi
   sleep 5

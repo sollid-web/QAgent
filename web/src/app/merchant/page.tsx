@@ -15,7 +15,7 @@ import {
   type Voucher,
 } from "@aevum-kit/aevum";
 import { useCallback, useEffect, useState } from "react";
-import { getAddress, isAddress, type Address } from "viem";
+import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { Scanner } from "@/components/Scanner";
 import { useOnline } from "@/components/useOnline";
@@ -81,11 +81,14 @@ export default function MerchantPage() {
         setSyncError("No credit line for this address yet. Ask the business to open one.");
         return;
       }
+      // A passkey rider: save its public key too, so the phone can check vouchers offline.
+      const [px, py] = (await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "passkeys", args: [issuer] })) as readonly [Hex, Hex];
       const l: CachedLine = {
         chainId,
         vault,
         merchant,
         issuer,
+        ...(BigInt(px) !== 0n ? { passkey: { x: px, y: py } } : {}),
         lineId: Number(id),
         limit,
         redeemed,
@@ -244,7 +247,10 @@ export default function MerchantPage() {
                 <dt>Waiting to redeem</dt>
                 <dd>{fmt(pendingTotal)} tUSD8</dd>
                 <dt>Vouchers from</dt>
-                <dd>{short(line.issuer)}</dd>
+                <dd>
+                  {short(line.issuer)}
+                  {line.passkey ? " · passkey (fingerprint)" : ""}
+                </dd>
                 <dt>Line</dt>
                 <dd>#{line.lineId}</dd>
                 <dt>Redeem before</dt>

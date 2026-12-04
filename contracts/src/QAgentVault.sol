@@ -5,6 +5,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {P256} from "@openzeppelin/contracts/utils/cryptography/P256.sol";
+import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
 
 /// @notice EIP-3009 signed transfers, as implemented by tUSD8 on Aevum.
 interface IERC3009 {
@@ -132,6 +134,29 @@ contract QAgentVault is EIP712 {
     mapping(address merchant => bool) public isMerchant; // approved for agent-opened lines
     mapping(address issuer => bool) public isIssuer; // rider keys approved for agent-opened lines
 
+    /// @notice A rider key that lives in a phone's secure hardware (a passkey, P-256). It never
+    ///         leaves the chip, and each voucher needs the rider's fingerprint, face or screen lock.
+    struct Passkey {
+        bytes32 x;
+        bytes32 y;
+    }
+
+    struct WebAuthnSig {
+        bytes authenticatorData;
+        string clientDataJSON;
+        uint256 challengeIndex;
+        uint256 typeIndex;
+        bytes32 r;
+        bytes32 s;
+    }
+
+    /// @notice Passkeys by their issuer address, `passkeyAddress(x, y)`. A line whose issuer is a
+    ///         registered passkey takes WebAuthn signatures instead of ECDSA ones.
+    mapping(address issuer => Passkey) public passkeys;
+
+    uint256 private constant P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
+    uint256 private constant P256_HALF_N = P256_N / 2;
+
     // ─── Events ─────────────────────────────────────────────────────────────
 
     event Deposited(address indexed from, uint256 amount);
@@ -141,6 +166,7 @@ contract QAgentVault is EIP712 {
     event LinePolicySet(uint128 maxPerLine, uint128 maxAgentReserved, uint64 maxDuration);
     event MerchantSet(address indexed merchant, bool allowed);
     event IssuerSet(address indexed issuer, bool allowed);
+    event PasskeyRegistered(address indexed issuer, bytes32 x, bytes32 y);
     event AgentSet(address indexed agent, bool allowed);
     event PolicySet(uint128 maxPerPayment, uint128 dailyCap, uint128 approvalThreshold);
     event PayeeSet(address indexed payee, bytes32 nameHash, uint128 dailyCap, bool active);
@@ -189,6 +215,8 @@ contract QAgentVault is EIP712 {
     error BadExpiry();
     error LineCannotShrink();
     error WrongIssuer(address signer);
+    error BadPasskey();
+    error BadPasskeySignature();
     error VoucherAlreadyUsed(bytes32 voucherId);
     error OverLine(uint256 wouldRedeem, uint256 limit);
 
@@ -306,6 +334,22 @@ contract QAgentVault is EIP712 {
         if (issuer == address(0)) revert ZeroAddress();
         isIssuer[issuer] = allowed;
         emit IssuerSet(issuer, allowed);
+    }
+
+    /// @notice The issuer address of a passkey: the last 20 bytes of keccak256(x, y). No ECDSA key
+    ///         can sign for it, and it can only ever stand for this one public key.
+    function passkeyAddress(bytes32 x, bytes32 y) public pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encode(x, y)))));
+    }
+
+    /// @notice Record a passkey so lines can name it as their issuer. Open to anyone: the address
+    ///         is derived from the key, so registering cannot take over someone else's address.
+    ///         Approving it for agent-opened lines is still the owner's call (`setIssuer`).
+    function registerPasskey(bytes32 x, bytes32 y) external returns (address issuer) {
+        if (!P256.isValidPublicKey(x, y)) revert BadPasskey();
+        issuer = passkeyAddress(x, y);
+        passkeys[issuer] = Passkey(x, y);
+        emit PasskeyRegistered(issuer, x, y);
     }
 
     /// @notice Emergency stop for the agent: payments and line management. Voucher redemption is
@@ -508,8 +552,13 @@ contract QAgentVault is EIP712 {
         if (v.lineId != l.id) revert WrongLine(v.lineId, l.id);
         if (block.timestamp > l.expiresAt) revert LineExpired(v.merchant);
         if (v.amount == 0) revert ZeroAmount();
-        address signer = ECDSA.recover(voucherDigest(v), signature);
-        if (signer != l.issuer) revert WrongIssuer(signer);
+        Passkey memory k = passkeys[l.issuer];
+        if (k.x != 0) {
+            if (!verifyPasskey(voucherDigest(v), signature, k.x, k.y)) revert BadPasskeySignature();
+        } else {
+            address signer = ECDSA.recover(voucherDigest(v), signature);
+            if (signer != l.issuer) revert WrongIssuer(signer);
+        }
         if (voucherUsed[v.merchant][v.voucherId]) revert VoucherAlreadyUsed(v.voucherId);
         uint256 after_ = uint256(l.redeemed) + v.amount;
         if (after_ > l.limit) revert OverLine(after_, l.limit);
@@ -520,6 +569,44 @@ contract QAgentVault is EIP712 {
         if (l.byAgent) agentReserved -= v.amount;
         token.safeTransfer(v.merchant, v.amount);
         emit VoucherRedeemed(v.merchant, l.id, v.voucherId, v.amount, msg.sender);
+    }
+
+    /// @notice Check a WebAuthn (passkey) signature over `digest`.
+    /// @param signature abi.encode(bytes authenticatorData, string clientDataJSON,
+    ///        uint256 challengeIndex, uint256 typeIndex, bytes32 r, bytes32 s)
+    /// @dev Requires user presence and user verification (fingerprint, face or screen lock), the
+    ///      assertion type, and the digest as the challenge. The relying party is not checked:
+    ///      a passkey only signs for the site it was made on, and the digest binds chain and vault.
+    function verifyPasskey(bytes32 digest, bytes calldata signature, bytes32 x, bytes32 y)
+        public
+        view
+        returns (bool)
+    {
+        WebAuthnSig memory w = abi.decode(signature, (WebAuthnSig));
+        if (w.authenticatorData.length < 37) return false;
+        if (uint8(w.authenticatorData[32]) & 0x05 != 0x05) return false; // UP and UV
+        if (!_clientDataOk(bytes(w.clientDataJSON), w.challengeIndex, w.typeIndex, digest)) return false;
+        bytes32 s = w.s;
+        if (uint256(s) > P256_HALF_N) s = bytes32(P256_N - uint256(s)); // authenticators may return high s
+        return P256.verify(sha256(abi.encodePacked(w.authenticatorData, sha256(bytes(w.clientDataJSON)))), w.r, s, x, y);
+    }
+
+    function _clientDataOk(bytes memory c, uint256 challengeIndex, uint256 typeIndex, bytes32 digest)
+        private
+        pure
+        returns (bool)
+    {
+        if (!_at(c, typeIndex, bytes('"type":"webauthn.get"'))) return false;
+        bytes memory want = bytes.concat('"challenge":"', bytes(Base64.encodeURL(abi.encodePacked(digest))), '"');
+        return _at(c, challengeIndex, want);
+    }
+
+    function _at(bytes memory data, uint256 i, bytes memory part) private pure returns (bool) {
+        if (i + part.length > data.length) return false;
+        for (uint256 j; j < part.length; ++j) {
+            if (data[i + j] != part[j]) return false;
+        }
+        return true;
     }
 
     /// @dev true if the agent is calling (and may), false for the owner; reverts for anyone else.
