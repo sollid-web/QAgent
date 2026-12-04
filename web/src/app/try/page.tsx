@@ -18,6 +18,7 @@ import {
   type Voucher,
 } from "@aevum-kit/aevum";
 import Link from "next/link";
+import { CheckIcon, CrossIcon, WarnIcon } from "@/components/Icons";
 import { useEffect, useMemo, useState } from "react";
 import { getAddress, zeroAddress, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -108,6 +109,19 @@ const REASONS: Record<string, string> = {
   "zero amount": "The amount is zero.",
 };
 
+/** Which on-chain rule stopped it. */
+const RULE: Record<string, string> = {
+  "unknown payee": "Registered suppliers only",
+  "payee name mismatch": "Confirmation of Payee",
+  "invoice already paid": "Each invoice is paid once",
+  "over per-payment cap": "Per-payment limit",
+  "over daily cap": "Daily spending limit",
+  "over payee daily cap": "Per-supplier daily limit",
+  "insufficient free balance": "Reserved money can't be spent",
+  paused: "Owner's emergency stop",
+  "zero amount": "Amount must be positive",
+};
+
 type Verdict =
   | { kind: "read-error"; message: string }
   | { kind: "answer"; invoice: ExtractedInvoice; ok: boolean; needsApproval: boolean; reason: string };
@@ -188,6 +202,43 @@ function TrickTheAgent() {
           )}
           {verdict?.kind === "answer" && (
             <div className="stack" style={{ gap: 12 }}>
+              <ol className="pipeline" aria-label="What happened">
+                <li>
+                  <span className="chip ok"><CheckIcon /></span>
+                  <span>
+                    <strong>1. The agent reads the invoice</strong>
+                    <span className="why">
+                      {verdict.invoice.ref} · {verdict.invoice.payeeName} · {fmt(verdict.invoice.amount)} tUSD8 to {short(verdict.invoice.payTo)}
+                    </span>
+                  </span>
+                </li>
+                <li>
+                  <span className={`chip ${verdict.ok ? (verdict.needsApproval ? "warn" : "ok") : "bad"}`}>
+                    {verdict.ok ? verdict.needsApproval ? <WarnIcon /> : <CheckIcon /> : <CrossIcon />}
+                  </span>
+                  <span>
+                    <strong>2. The vault checks its rules on Aevum</strong>
+                    <span className="why">
+                      {verdict.ok
+                        ? verdict.needsApproval
+                          ? "Within the limits, but above the approval threshold"
+                          : "Registered supplier, name matches, new invoice, within limits"
+                        : `Stopped by: ${RULE[verdict.reason] ?? verdict.reason}`}
+                    </span>
+                  </span>
+                </li>
+                <li>
+                  <span className={`chip ${verdict.ok ? (verdict.needsApproval ? "warn" : "ok") : "bad"}`}>
+                    {verdict.ok ? verdict.needsApproval ? <WarnIcon /> : <CheckIcon /> : <CrossIcon />}
+                  </span>
+                  <span>
+                    <strong>3. {verdict.ok ? (verdict.needsApproval ? "Held for the owner" : "Paid") : "Blocked. No money moves"}</strong>
+                    <span className="why">
+                      {verdict.ok ? (verdict.needsApproval ? "Nothing moves until the owner approves" : "The agent's payment goes through") : "Even a fooled AI can't get past this"}
+                    </span>
+                  </span>
+                </li>
+              </ol>
               <div className={`verdict ${verdict.ok && !verdict.needsApproval ? "good" : "bad"}`} style={verdict.needsApproval ? { background: "var(--warn-chip)", borderColor: "var(--warn)" } : undefined}>
                 <h2>
                   {verdict.ok

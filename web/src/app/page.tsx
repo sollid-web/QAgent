@@ -377,29 +377,90 @@ function Invoices() {
   );
 }
 
+type Group = { key: string; items: AgentLog[] };
+
+/** One card per invoice (READ → POLICY → SIGN → EXEC), single entries for everything else. */
+function groupLog(rows: AgentLog[]): Group[] {
+  const out: Group[] = [];
+  const byInvoice = new Map<number, Group>();
+  for (const l of rows) {
+    if (l.invoice_id != null) {
+      const g = byInvoice.get(l.invoice_id);
+      if (g) {
+        g.items.push(l);
+        continue;
+      }
+      const ng = { key: `i${l.invoice_id}`, items: [l] };
+      byInvoice.set(l.invoice_id, ng);
+      out.push(ng);
+    } else if (l.kind !== "TICK") {
+      out.push({ key: `l${l.id}`, items: [l] });
+    }
+  }
+  return out;
+}
+
+const OUTCOME: Record<string, { label: string; tone: "good" | "bad" | "warn" }> = {
+  EXEC: { label: "Paid", tone: "good" },
+  BLOCK: { label: "Refused", tone: "bad" },
+  ERROR: { label: "Failed", tone: "bad" },
+  APPROVAL: { label: "Waiting for owner", tone: "warn" },
+  LINE: { label: "Voucher line", tone: "good" },
+  ALERT: { label: "Alert", tone: "bad" },
+};
+
 function Feed() {
-  const q = useAgent<AgentLog[]>("/api/log?limit=25");
+  const q = useAgent<AgentLog[]>("/api/log?limit=60");
   if (!agentUrl) return null;
+  const groups = groupLog(q.data ?? []).slice(0, 12);
   return (
     <div className="card">
       <h2>What the agent did</h2>
       <p className="sub">
-        Every decision, approved or not, with its reason. Full bundle: <a href={`${agentUrl}/api/evidence`} target="_blank" rel="noreferrer">evidence JSON</a>{" "}
-        · on-chain: <Link href="/activity">vault activity</Link>.
+        Every decision, approved or not, with its reason. Tap one to see each step. Full bundle:{" "}
+        <a href={`${agentUrl}/api/evidence`} target="_blank" rel="noreferrer">evidence JSON</a> · on-chain: <Link href="/activity">vault activity</Link>.
       </p>
-      <ul className="feed stacked">
-        {(q.data ?? []).map((l) => (
-          <li key={l.id}>
-            <span className="when">{ago(l.ts)}</span>
-            <span className={`kind ${l.kind}`}>{l.kind}</span>
-            <span>
-              {l.title}
-              {l.detail && <div className="detail">{l.detail}</div>}
-            </span>
-          </li>
-        ))}
-        {q.data?.length === 0 && <li className="faint">Nothing yet.</li>}
-      </ul>
+      <div className="proofs">
+        {groups.map((g) => {
+          const latest = g.items[0];
+          const steps = [...g.items].reverse();
+          const out = OUTCOME[latest.kind] ?? { label: latest.kind.toLowerCase(), tone: "warn" as const };
+          const tx = g.items.find((i) => i.tx_hash)?.tx_hash;
+          const head = g.items.length > 1 ? (steps.find((i) => i.kind === "EXEC" || i.kind === "BLOCK" || i.kind === "APPROVAL") ?? latest) : latest;
+          return (
+            <details key={g.key} className={`proof ${out.tone}`}>
+              <summary>
+                <span className={`status-pill ${out.tone}`}>{out.label}</span>
+                <span className="proof-title">{head.title}</span>
+                <span className="proof-meta">
+                  {head.detail && <span>{head.detail}</span>}
+                  <span>
+                    {ago(latest.ts)}
+                    {g.items.length > 1 ? ` · ${g.items.length} steps` : ""}
+                  </span>
+                </span>
+              </summary>
+              <ol className="proof-steps">
+                {steps.map((l) => (
+                  <li key={l.id}>
+                    <span className={`kind ${l.kind}`}>{l.kind}</span>
+                    <span>
+                      {l.title}
+                      {l.detail && <div className="detail">{l.detail}</div>}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {tx && (
+                <a className="proof-tx" href={txUrl(tx)} target="_blank" rel="noreferrer">
+                  See it on the explorer →
+                </a>
+              )}
+            </details>
+          );
+        })}
+        {q.data && groups.length === 0 && <p className="faint">Nothing yet.</p>}
+      </div>
     </div>
   );
 }

@@ -22,6 +22,7 @@ import { Scanner } from "@/components/Scanner";
 import { useOnline } from "@/components/useOnline";
 import { short } from "@/lib/order";
 import { ago, fmt, store, useVault } from "@/lib/qagent";
+import { demo } from "@/lib/env";
 
 const ME = "qagent:merchant:address";
 const lineKey = (chainId: number, vault: string) => `qagent:merchant:line:${chainId}:${vault.toLowerCase()}`;
@@ -57,6 +58,11 @@ export default function MerchantPage() {
   useEffect(() => {
     if (!me && wallet) setMe(wallet);
   }, [wallet, me]);
+
+  // A demo merchant that already has a line, so a first visit can see a live line straight away.
+  useEffect(() => {
+    if (!store.get<string>(ME, "") && !wallet && demo.merchant && net.key === "aevum") setMe((m) => m || demo.merchant!);
+  }, [wallet, net.key]);
 
   const saveAccepted = (list: AcceptedVoucher[]) => {
     setAccepted(list);
@@ -144,6 +150,31 @@ export default function MerchantPage() {
     },
     [line, accepted],
   );
+
+  // One-phone demo: the rider page hands a voucher over in the URL (#v=qav1.…). It never leaves the phone.
+  const [handed, setHanded] = useState<string | null>(null);
+  useEffect(() => {
+    const m = window.location.hash.match(/^#v=(qav1\.[A-Za-z0-9_-]+)$/);
+    if (!m) return;
+    history.replaceState(null, "", window.location.pathname);
+    try {
+      const v = decodeVoucher(m[1]);
+      setMe(v.merchant);
+      setHanded(m[1]);
+    } catch {
+      setBadCode("Couldn't read that voucher.");
+    }
+  }, []);
+  useEffect(() => {
+    if (!handed || !line) return;
+    try {
+      if (decodeVoucher(handed).merchant.toLowerCase() !== line.merchant.toLowerCase()) return;
+    } catch {
+      return;
+    }
+    setHanded(null);
+    inspect(handed);
+  }, [handed, line, inspect]);
 
   function accept() {
     if (!candidate?.check.ok) return;

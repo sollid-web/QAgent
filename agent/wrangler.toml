@@ -11,7 +11,7 @@ preview_urls = false
 RPC_URL = "https://rpc-test.qday.info"
 CHAIN_ID = "44005"
 EXPLORER_URL = "https://explorer-test.qday.info"
-VAULT_ADDRESS = "0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62"
+VAULT_ADDRESS = "0xd3938c885348759723e5a8fa032c1ce4800c4562"
 SIGNER_URL = "https://qagent-signer.sollid.workers.dev"
 AI_MODEL = ""    # empty: pick from the provider's model list
 

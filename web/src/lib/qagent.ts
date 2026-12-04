@@ -158,6 +158,7 @@ export interface AgentLog {
   kind: string;
   title: string;
   detail: string;
+  invoice_id: number | null;
   tx_hash: string | null;
 }
 export interface AgentStatus {

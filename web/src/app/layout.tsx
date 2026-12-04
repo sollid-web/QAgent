@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Inter_Tight, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { Header } from "@/components/Header";
@@ -15,6 +15,14 @@ export const metadata: Metadata = {
   title: { default: "QAgent", template: "%s · QAgent" },
   description: "An AI payments agent with on-chain rules, and offline vouchers merchants can trust. tUSD8 on QDay Aevum testnet.",
   applicationName: "QAgent",
+  appleWebApp: { capable: true, title: "QAgent", statusBarStyle: "black-translucent" },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#121317",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { TUSD8_ADDRESS } from "@aevum-kit/aevum";
 import { GitHubIcon } from "@/components/Icons";
@@ -6,8 +7,7 @@ import { repoUrl } from "@/lib/env";
 export const metadata: Metadata = { title: "Docs" };
 
 const EXPLORER = "https://explorer-test.qday.info";
-const VAULT = "0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62";
-const DEPLOY_TX = "0xd12e73a2d06b0c9b3d80541493899762724146316de872c4b16a24acbb60f09d";
+const VAULT = "0xd3938c885348759723e5a8fa032c1ce4800c4562";
 const HACKATHON_URL = "https://dorahacks.io/hackathon/qday/detail";
 
 const sections = [
@@ -41,6 +41,9 @@ export default function DocsPage() {
           <p className="lede">
             An AI agent that pays a business&apos;s suppliers in tUSD8 without being able to pay the wrong person, and vouchers that let
             merchants get paid when the network drops. Built on QDay Aevum testnet (chain 44005).
+          </p>
+          <p className="faint" style={{ marginTop: 8 }}>
+            Running your own copy? The <Link href="/setup">developer setup checklist</Link> checks your wallet, network and contracts.
           </p>
         </div>
         <a className="btn secondary" href={repoUrl} target="_blank" rel="noreferrer">
@@ -193,9 +196,9 @@ export default function DocsPage() {
                     </td>
                   </tr>
                   <tr>
-                    <th scope="row">Deploy transaction</th>
+                    <th scope="row">Source</th>
                     <td>
-                      <a href={`${EXPLORER}/tx/${DEPLOY_TX}`} target="_blank" rel="noreferrer"><code>{DEPLOY_TX.slice(0, 10)}…{DEPLOY_TX.slice(-6)}</code></a>, block 4641232
+                      <a href={`${EXPLORER}/address/${VAULT}#code`} target="_blank" rel="noreferrer">verified on the explorer</a> · v3 (passkey riders), deployed at block 4817433
                     </td>
                   </tr>
                   <tr>

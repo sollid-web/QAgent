@@ -16,7 +16,6 @@ const links = [
   { href: "/rider", label: "Rider" },
   { href: "/merchant", label: "Merchant" },
   { href: "/activity", label: "Activity" },
-  { href: "/setup", label: "Setup" },
   { href: "/docs", label: "Docs" },
 ];
 
@@ -30,7 +29,6 @@ const tabs = [
 const more = [
   { href: "/rules", label: "Rules", note: "Payees, limits and voucher lines (owner)" },
   { href: "/activity", label: "Activity", note: "Everything the vault did on-chain" },
-  { href: "/setup", label: "Setup", note: "Run your own QAgent" },
   { href: "/docs", label: "Docs", note: "How it works, security and tests" },
 ];
 

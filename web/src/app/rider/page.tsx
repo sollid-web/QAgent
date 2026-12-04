@@ -16,6 +16,7 @@ import {
   type SealedKey,
   type Voucher,
 } from "@aevum-kit/aevum";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -220,6 +221,9 @@ export default function RiderPage() {
               Done
             </button>
           </div>
+          <Link className="btn ghost small block" style={{ marginTop: 12 }} href={`/merchant#v=${code}`}>
+            Only one phone? Open it in Get paid →
+          </Link>
         </div>
       ) : (
         <div className="grid-2">
@@ -354,9 +358,12 @@ export default function RiderPage() {
 
           <div className="stack">
             {passkey ? (
-              <div className="card">
-                <h2>This phone&apos;s voucher key</h2>
-                <p className="sub">A passkey. Give this key to the business owner; they register it and open a line for each merchant.</p>
+              <details className="card keycard">
+                <summary>
+                  <span className="status-pill good">Passkey active</span>
+                  <span className="faint">{short(passkey.address)} ▾</span>
+                </summary>
+                <p className="sub" style={{ marginTop: 12 }}>Give this key to the business owner; they register it and open a line for each merchant.</p>
                 <code style={{ overflowWrap: "anywhere", fontSize: 12 }}>{passkeyPublicKey(passkey)}</code>
                 <div className="row" style={{ marginTop: 10, gap: 10 }}>
                   <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(passkeyPublicKey(passkey))}>
@@ -367,7 +374,7 @@ export default function RiderPage() {
                   Voucher address {short(passkey.address)}. The private key is inside this phone&apos;s secure chip and can&apos;t be copied, even by
                   this app; each voucher needs your fingerprint, face or screen lock. Test networks only.
                 </p>
-              </div>
+              </details>
             ) : (
               myAddress && (
                 <div className="card">

@@ -221,6 +221,7 @@ table.data td.right, table.data th.right { text-align: right; }
 .status-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
 .status-pill.good { background: var(--good-chip); color: var(--good); }
 .status-pill.warn { background: var(--warn-chip); color: var(--warn); }
+.status-pill.bad { background: var(--bad-chip); color: var(--bad); }
 .empty { padding: 36px 20px; text-align: center; color: var(--text-muted); }
 
 /* ---------- docs ---------- */
@@ -362,10 +363,50 @@ details.paste[open] summary, details.more[open] summary { color: var(--text); }
 
 input.field.amount { font-family: var(--font-display); font-size: 28px; font-weight: 700; min-height: 60px; }
 
+/* ---------- agent proof cards ---------- */
+.proofs { display: flex; flex-direction: column; gap: 10px; }
+.proof { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.proof.good { border-left: 3px solid var(--good); }
+.proof.bad { border-left: 3px solid var(--bad); }
+.proof.warn { border-left: 3px solid var(--warn); }
+.proof summary { list-style: none; cursor: pointer; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.proof summary::-webkit-details-marker { display: none; }
+.proof .status-pill { align-self: flex-start; padding: 3px 10px; font-size: 12px; }
+.proof-title { font-weight: 600; }
+.proof-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.proof-steps { list-style: none; margin: 0; padding: 0 14px 4px; display: flex; flex-direction: column; }
+.proof-steps li { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.proof-steps .kind { font-family: var(--font-mono); font-size: 11px; color: var(--accent-text); padding-top: 3px; }
+.proof-steps .kind.BLOCK, .proof-steps .kind.ERROR { color: var(--bad); }
+.proof-steps .kind.EXEC { color: var(--good); }
+.proof-steps .kind.APPROVAL { color: var(--warn); }
+.proof-steps .detail { color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.proof-tx { display: block; padding: 4px 14px 12px; font-size: 14px; }
+
+/* ---------- try it: the three checks ---------- */
+.pipeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pipeline li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; }
+.pipeline .chip { width: 28px; height: 28px; }
+.pipeline strong { display: block; }
+.pipeline span.why { color: var(--text-muted); font-size: 13px; }
+
+details.keycard > summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+details.keycard > summary::-webkit-details-marker { display: none; }
+
+/* ---------- app feel ---------- */
+html, body { overscroll-behavior-y: none; }
+body { min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
+.btn, .tabbar, .role, .chips button, .sheet-item, .net-switch, .proof summary, details summary { -webkit-user-select: none; user-select: none; }
+.btn, .role, .chips button, .tabbar a, .tabbar button, .sheet-item, .proof summary { transition: transform 0.1s ease, filter 0.1s ease; }
+.btn:active:not(:disabled), .role:active, .chips button:active, .tabbar a:active, .tabbar button:active, .sheet-item:active, .proof summary:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { .btn, .role, .chips button, .tabbar a, .tabbar button, .sheet-item, .proof summary { transition: none; } }
+.stat .value, .balance strong, .big-amount, .total, dl.kv dd { font-variant-numeric: tabular-nums; }
+
 /* ---------- phone layout ---------- */
 .tabbar, .sheet-backdrop { display: none; }
 @media (max-width: 720px) {
   body { font-size: 15px; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .topbar { position: sticky; top: 0; z-index: 30; background: rgba(18, 19, 23, 0.85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); padding-top: env(safe-area-inset-top); }
   .topbar .shell { flex-wrap: nowrap; justify-content: space-between; padding-top: 10px; padding-bottom: 10px; }
   .topbar .nav, .topbar .gh-link span { display: none; }
   .topbar .gh-link { display: none; }

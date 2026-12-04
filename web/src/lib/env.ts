@@ -94,4 +94,6 @@ export const demo = {
   payee: address(process.env.NEXT_PUBLIC_DEMO_PAYEE) ?? ("0xbcf438F0b8b6158A4F5eAc90D47edFf086E879c5" as Address),
   payeeName: process.env.NEXT_PUBLIC_DEMO_PAYEE_NAME?.trim() || "Mama Nkechi Provisions",
   paidRef: process.env.NEXT_PUBLIC_DEMO_PAID_REF?.trim() || "MNP-001",
+  /** A merchant with a live voucher line, prefilled on a phone that hasn't saved its own. */
+  merchant: address(process.env.NEXT_PUBLIC_DEMO_MERCHANT) ?? ("0x8eE076e1962DBb8B462aFB3Bc480bfF0a044C649" as Address),
 };
