@@ -1,157 +1,209 @@
 "use client";
 
-import { checkoutAbi, getLogsChunked, txUrl } from "@aevum-kit/aevum";
+import { qagentVaultAbi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
-import { useState } from "react";
-import { formatUnits, getAbiItem, type PublicClient } from "viem";
-import { useAccount, usePublicClient } from "wagmi";
-import { useToken } from "@/components/useToken";
+import { decodeEventLog, type Address, type Hex, type PublicClient } from "viem";
+import { usePublicClient } from "wagmi";
+import { short } from "@/lib/order";
+import { fmt } from "@/lib/qagent";
 import { useNetwork } from "@/lib/network";
-import { orderLabel, short } from "@/lib/order";
 
-const WINDOWS = [
-  { blocks: 1_000n, label: "Last 1k blocks" },
-  { blocks: 5_000n, label: "Last 5k blocks" },
-  { blocks: 20_000n, label: "Last 20k blocks" },
-];
+/** One vault event, in words. */
+interface Item {
+  key: string;
+  block: bigint;
+  time?: number;
+  tx: Hex;
+  kind: "pay" | "voucher" | "line" | "owner" | "safety";
+  text: string;
+}
+
+type Raw = { topics: Hex[]; data: Hex; blockNumber: bigint; time?: number; tx: Hex; index: number };
+
+const EXPLORER_API = "https://explorer-test.qday.info/api";
+const RPC_WINDOW = 20_000n;
+
+/** The explorer's Etherscan-style API returns every log of the vault in one call. */
+async function fromExplorer(vault: Address, fromBlock: bigint): Promise<Raw[]> {
+  const url = `${EXPLORER_API}?module=logs&action=getLogs&address=${vault}&fromBlock=${fromBlock}&toBlock=latest`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`explorer HTTP ${res.status}`);
+  const body = (await res.json()) as {
+    status: string;
+    result: { topics: (Hex | null)[]; data: Hex; blockNumber: string; timeStamp: string; transactionHash: Hex; logIndex: string }[] | string;
+  };
+  if (!Array.isArray(body.result)) throw new Error("explorer returned no logs");
+  return body.result.map((l) => ({
+    topics: l.topics.filter(Boolean) as Hex[],
+    data: l.data,
+    blockNumber: BigInt(l.blockNumber),
+    time: Number(BigInt(l.timeStamp)),
+    tx: l.transactionHash,
+    index: Number(BigInt(l.logIndex || "0x0")),
+  }));
+}
+
+/** Fallback: the RPC, which allows 1,000 blocks per call, over the recent window. */
+async function fromRpc(client: PublicClient, vault: Address, fromBlock: bigint): Promise<Raw[]> {
+  const head = await client.getBlockNumber();
+  let start = head > RPC_WINDOW ? head - RPC_WINDOW : 0n;
+  if (fromBlock > start) start = fromBlock;
+  const ranges: [bigint, bigint][] = [];
+  for (let b = start; b <= head; b += 1000n) ranges.push([b, b + 999n > head ? head : b + 999n]);
+  const out: Raw[] = [];
+  for (let i = 0; i < ranges.length; i += 8) {
+    const batch = await Promise.all(ranges.slice(i, i + 8).map(([f, t]) => client.getLogs({ address: vault, fromBlock: f, toBlock: t })));
+    for (const logs of batch)
+      for (const l of logs) out.push({ topics: l.topics as Hex[], data: l.data, blockNumber: l.blockNumber, tx: l.transactionHash, index: l.logIndex });
+  }
+  return out;
+}
+
+function describe(r: Raw, agentish: (a: Address) => string): Item | null {
+  let ev;
+  try {
+    ev = decodeEventLog({ abi: qagentVaultAbi, topics: r.topics as [Hex, ...Hex[]], data: r.data });
+  } catch {
+    return null;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const a = ev.args as any;
+  const base = { key: `${r.tx}-${r.index}`, block: r.blockNumber, time: r.time, tx: r.tx };
+  switch (ev.eventName) {
+    case "Paid":
+      return { ...base, kind: "pay", text: `${agentish(a.by)} paid ${fmt(a.amount)} tUSD8 to ${short(a.payee)}` };
+    case "ApprovalRequested":
+      return { ...base, kind: "safety", text: `Payment of ${fmt(a.amount)} tUSD8 to ${short(a.payee)} is waiting for the owner (request #${a.id})` };
+    case "RequestApproved":
+      return { ...base, kind: "pay", text: `Owner approved request #${a.id}` };
+    case "RequestRejected":
+      return { ...base, kind: "safety", text: `Owner rejected request #${a.id}` };
+    case "PausedSet":
+      return { ...base, kind: "safety", text: a.paused ? "Owner paused agent payments" : "Owner resumed agent payments" };
+    case "VoucherRedeemed":
+      return { ...base, kind: "voucher", text: `${short(a.merchant)} redeemed an offline voucher: ${fmt(a.amount)} tUSD8 from line #${a.lineId}` };
+    case "LineOpened":
+      return { ...base, kind: "line", text: `${agentish(a.by)} set aside ${fmt(a.limit)} tUSD8 for ${short(a.merchant)} (line #${a.lineId})` };
+    case "LineExtended":
+      return { ...base, kind: "line", text: `${agentish(a.by)} topped up line #${a.lineId} to ${fmt(a.limit)} tUSD8` };
+    case "LineClosed":
+      return { ...base, kind: "line", text: `Line #${a.lineId} ended; ${fmt(a.released)} tUSD8 back in the vault` };
+    case "PasskeyRegistered":
+      return { ...base, kind: "voucher", text: `A rider's passkey was registered (${short(a.issuer)})` };
+    case "PayeeSet":
+      return { ...base, kind: "owner", text: `Owner ${a.active ? "registered" : "removed"} payee ${short(a.payee)}` };
+    case "MerchantSet":
+      return { ...base, kind: "owner", text: `Owner ${a.allowed ? "approved" : "removed"} merchant ${short(a.merchant)}` };
+    case "IssuerSet":
+      return { ...base, kind: "owner", text: `Owner ${a.allowed ? "approved" : "removed"} rider key ${short(a.issuer)}` };
+    case "AgentSet":
+      return { ...base, kind: "owner", text: `Owner ${a.allowed ? "allowed" : "removed"} agent ${short(a.agent)}` };
+    case "PolicySet":
+      return { ...base, kind: "owner", text: `Owner set limits: ${fmt(a.maxPerPayment)} per payment, ${fmt(a.dailyCap)} a day, approval above ${fmt(a.approvalThreshold)}` };
+    case "LinePolicySet":
+      return { ...base, kind: "owner", text: `Owner set the agent's line limits: ${fmt(a.maxPerLine)} per line, ${fmt(a.maxAgentReserved)} in total` };
+    case "Deposited":
+      return { ...base, kind: "owner", text: `${fmt(a.amount)} tUSD8 deposited` };
+    case "Withdrawn":
+      return { ...base, kind: "owner", text: `Owner withdrew ${fmt(a.amount)} tUSD8` };
+    case "OwnerProposed":
+    case "OwnerChanged":
+      return { ...base, kind: "safety", text: ev.eventName === "OwnerProposed" ? `New owner proposed: ${short(a.pendingOwner)}` : `Owner is now ${short(a.owner)}` };
+    default:
+      return null;
+  }
+}
+
+const KIND_LABEL: Record<Item["kind"], string> = { pay: "PAY", voucher: "VOUCHER", line: "LINE", owner: "RULES", safety: "SAFETY" };
+
+function when(i: Item): string {
+  if (!i.time) return `block ${i.block}`;
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - i.time);
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return new Date(i.time * 1000).toLocaleDateString();
+}
 
 export default function ActivityPage() {
   const { net } = useNetwork();
-  const appChain = net.chain;
-  const checkoutAddress = net.checkout;
-  const deployBlock = net.deployBlock;
-  const hasExplorer = net.hasExplorer;
-  const client = usePublicClient({ chainId: appChain.id }) as PublicClient | undefined;
-  const { address } = useAccount();
-  const token = useToken();
-  const [windowSize, setWindowSize] = useState(5_000n);
-  const [onlyMine, setOnlyMine] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const vault = net.vault;
+  const client = usePublicClient({ chainId: net.chain.id }) as PublicClient | undefined;
+  const owner = useQuery({
+    queryKey: ["vault-owner", vault],
+    enabled: Boolean(client && vault),
+    queryFn: () => client!.readContract({ address: vault!, abi: qagentVaultAbi, functionName: "owner" }) as Promise<Address>,
+  });
 
-  const logs = useQuery({
-    queryKey: ["paid-logs", appChain.id, checkoutAddress, windowSize.toString(), onlyMine ? address : null],
-    enabled: Boolean(client && checkoutAddress),
+  const feed = useQuery({
+    queryKey: ["vault-activity", net.chain.id, vault],
+    enabled: Boolean(client && vault),
+    refetchInterval: 20_000,
     queryFn: async () => {
-      const head = await client!.getBlockNumber();
-      let from = head > windowSize ? head - windowSize + 1n : 0n;
-      if (deployBlock !== undefined && deployBlock > from) from = deployBlock;
-      setProgress(0);
-      const result = await getLogsChunked(client!, {
-        address: checkoutAddress!,
-        event: getAbiItem({ abi: checkoutAbi, name: "Paid" }),
-        args: onlyMine && address ? { payer: address } : undefined,
-        fromBlock: from,
-        toBlock: head,
-        onProgress: (done, total) => setProgress(total ? Number((done * 100n) / total) : 100),
-      });
-      return { from, head, items: [...result].reverse() };
+      const from = net.deployBlock ?? 0n;
+      let raws: Raw[];
+      let source: "explorer" | "rpc" = "explorer";
+      try {
+        if (!net.hasExplorer) throw new Error("no explorer");
+        raws = await fromExplorer(vault!, from);
+      } catch {
+        raws = await fromRpc(client!, vault!, from);
+        source = "rpc";
+      }
+      return { raws, source };
     },
   });
 
-  const total = logs.data?.items.reduce((sum, l) => sum + (l.args.amount ?? 0n), 0n) ?? 0n;
+  const o = owner.data?.toLowerCase();
+  const who = (a: Address) => (a?.toLowerCase() === o ? "Owner" : "The agent");
+  const items = (feed.data?.raws ?? [])
+    .map((r) => describe(r, who))
+    .filter((x): x is Item => Boolean(x))
+    .sort((x, y) => (x.block === y.block ? 0 : x.block > y.block ? -1 : 1));
 
   return (
     <main className="shell">
       <div className="page-head">
         <div>
-          <p className="eyebrow">Example · reading events</p>
-          <h1>Payment activity</h1>
+          <p className="eyebrow">Public · straight from the chain</p>
+          <h1>Everything the vault did</h1>
           <p className="lede">
-            Every <code>Paid</code> event from your Checkout. Aevum serves at most 1,000 blocks per <code>eth_getLogs</code> call, so the kit
-            reads in chunks.
+            Every payment, offline voucher, credit line and rule change, read from the vault&apos;s on-chain events. Nothing here comes from our
+            server, so anyone can check it.
           </p>
         </div>
-        {logs.data && (
-          <div className="score">
-            <span className="score-num">{logs.data.items.length}</span>
-            <span className="fine">
-              payments · {formatUnits(total, token.decimals)} {token.symbol}
-            </span>
-          </div>
-        )}
       </div>
 
-      {!checkoutAddress ? (
-        <div className="card empty">
-          No Checkout configured for {net.label}. Set <code>NEXT_PUBLIC_CHECKOUT_{net.key.toUpperCase()}</code> in <code>web/.env.local</code>.
-        </div>
-      ) : (
-        <section className="card flush">
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", padding: "16px 20px", borderBottom: "1px solid var(--line)" }}>
-            {WINDOWS.map((w) => (
-              <button
-                key={w.label}
-                type="button"
-                className={`btn small ${windowSize === w.blocks ? "" : "secondary"}`}
-                aria-pressed={windowSize === w.blocks}
-                onClick={() => setWindowSize(w.blocks)}
-              >
-                {w.label}
-              </button>
+      {!vault && <p className="err">No vault configured on {net.label}.</p>}
+
+      <div className="card">
+        {feed.isLoading && <p className="faint">Reading the vault&apos;s events…</p>}
+        {feed.isError && <p className="err">Couldn&apos;t read the chain: {(feed.error as Error).message.split("\n")[0]}</p>}
+        {feed.data && (
+          <ul className="feed stacked">
+            {items.map((i) => (
+              <li key={i.key} style={{ gridTemplateColumns: "64px 70px minmax(0,1fr)" }}>
+                <span className="when">{when(i)}</span>
+                <span className={`kind ${i.kind === "safety" ? "APPROVAL" : i.kind === "pay" ? "EXEC" : i.kind === "line" || i.kind === "voucher" ? "LINE" : ""}`}>
+                  {KIND_LABEL[i.kind]}
+                </span>
+                <span>
+                  {i.text}
+                  {net.hasExplorer && (
+                    <div className="detail">
+                      <a href={txUrl(i.tx)} target="_blank" rel="noreferrer">
+                        {short(i.tx)}
+                      </a>
+                    </div>
+                  )}
+                </span>
+              </li>
             ))}
-            <label style={{ display: "inline-flex", gap: 8, alignItems: "center", marginLeft: "auto", fontSize: 14, color: "var(--text-muted)" }}>
-              <input type="checkbox" checked={onlyMine} disabled={!address} onChange={(e) => setOnlyMine(e.target.checked)} />
-              Only my payments
-            </label>
-          </div>
-
-          {logs.isFetching && (
-            <div style={{ padding: "16px 20px" }} aria-live="polite">
-              <div className="progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-                <span style={{ width: `${progress}%` }} />
-              </div>
-              <p className="fine" style={{ marginTop: 8 }}>
-                Scanning {windowSize.toLocaleString("en-US")} blocks, 1,000 at a time… {progress}%
-              </p>
-            </div>
-          )}
-
-          {logs.error && <p className="empty">Couldn&apos;t read events: {(logs.error as Error).message}</p>}
-
-          {logs.data && logs.data.items.length === 0 && !logs.isFetching && (
-            <p className="empty">
-              No payments in blocks {logs.data.from.toString()}–{logs.data.head.toString()}. <Link href="/checkout">Make one</Link>.
-            </p>
-          )}
-
-          {logs.data && logs.data.items.length > 0 && (
-            <div className="table-wrap">
-              <table className="data">
-                <thead>
-                  <tr>
-                    <th>Order</th>
-                    <th>Payer</th>
-                    <th className="right">Amount</th>
-                    <th className="right">Block</th>
-                    <th>Links</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logs.data.items.map((l) => (
-                    <tr key={`${l.transactionHash}-${l.logIndex}`}>
-                      <td className="mono">{l.args.orderId ? orderLabel(l.args.orderId) : "—"}</td>
-                      <td className="mono">{short(l.args.payer ?? "")}</td>
-                      <td className="right num">
-                        {formatUnits(l.args.amount ?? 0n, token.decimals)} {token.symbol}
-                      </td>
-                      <td className="right num">{l.blockNumber?.toString()}</td>
-                      <td style={{ display: "flex", gap: 14 }}>
-                        <Link href={`/receipts/${l.args.orderId}?tx=${l.transactionHash}&chain=${appChain.id}`}>Receipt</Link>
-                        {hasExplorer && l.transactionHash && (
-                          <a href={txUrl(l.transactionHash)} target="_blank" rel="noreferrer">
-                            Tx
-                          </a>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
+            {items.length === 0 && <li className="faint">Nothing yet.</li>}
+          </ul>
+        )}
+        {feed.data?.source === "rpc" && <p className="faint" style={{ marginTop: 10 }}>Showing roughly the last {RPC_WINDOW.toLocaleString()} blocks.</p>}
+      </div>
     </main>
   );
 }

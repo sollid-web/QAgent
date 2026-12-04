@@ -49,7 +49,12 @@ export default function Dashboard() {
   return (
     <main className="shell">
       <Head />
+      <StartHere />
 
+      <div className="section-head" id="dashboard">
+        <p className="eyebrow">Owner dashboard</p>
+        <h2>The business&apos;s vault, live</h2>
+      </div>
       <section className="stats" aria-label="Vault">
         <Stat label="Available to the agent" value={fmt(v.free)} unit="tUSD8" />
         <Stat label="Reserved for vouchers" value={fmt(v.reserved)} unit="tUSD8" />
@@ -60,15 +65,20 @@ export default function Dashboard() {
           tone={v.paused ? "bad" : "ok"}
         />
         <Stat
-          label="Daemon"
-          value={!agentUrl ? "not set" : status.data ? (status.data.running ? "Running" : "Stopped") : status.isError ? "Unreachable" : "…"}
-          unit={status.data?.lastTickSecondsAgo != null ? `tick ${status.data.lastTickSecondsAgo}s ago` : ""}
+          label="The agent"
+          value={!agentUrl ? "Not connected" : status.data ? (status.data.running ? "Working" : "Stopped") : status.isError ? "Unreachable" : "…"}
+          unit={status.data?.lastTickSecondsAgo != null ? `checked ${status.data.lastTickSecondsAgo}s ago` : ""}
           tone={status.data?.running ? "ok" : "bad"}
         />
       </section>
 
       <div className="grid-2">
         <div className="stack">
+          <Feed />
+          <AddInvoice />
+        </div>
+        <div className="stack">
+          <Approvals count={v.requestCount} isOwner={isOwner} />
           <div className="card">
             <h2>Emergency stop</h2>
             <p className="sub">
@@ -89,12 +99,7 @@ export default function Dashboard() {
             )}
             {act.error && <p className="err">{act.error}</p>}
           </div>
-          <Approvals count={v.requestCount} isOwner={isOwner} />
-          <AddInvoice />
-        </div>
-        <div className="stack">
           <Policy policy={v.policy} />
-          <Feed />
         </div>
       </div>
 
@@ -107,14 +112,34 @@ function Head() {
   return (
     <div className="page-head">
       <div>
-        <p className="eyebrow">Owner dashboard</p>
-        <h1>QAgent</h1>
+        <p className="eyebrow">QAgent · live on QDay Aevum testnet</p>
+        <h1>An AI that can&apos;t pay the wrong person. Payments that work with no signal.</h1>
         <p className="lede">
-          An AI agent pays your suppliers in tUSD8, but only inside rules the vault enforces on-chain. Large payments wait for you; one
-          click freezes everything.
+          The agent reads supplier invoices and pays them in tUSD8, but the vault checks every payment on-chain. Riders pay merchants offline
+          with a fingerprint, from money already set aside for that merchant.
         </p>
       </div>
     </div>
+  );
+}
+
+const roles = [
+  { href: "/try", title: "Try to break it", note: "Trick the agent, cheat a voucher. No wallet needed.", tone: "hot" },
+  { href: "/rider", title: "Pay offline", note: "Rider: sign a voucher with your fingerprint." },
+  { href: "/merchant", title: "Get paid offline", note: "Merchant: scan, check and accept, no signal." },
+  { href: "#dashboard", title: "Run the business", note: "Owner: the agent, its limits and approvals." },
+];
+
+function StartHere() {
+  return (
+    <nav className="roles" aria-label="Start here">
+      {roles.map((r) => (
+        <Link key={r.href} href={r.href} className={`role ${r.tone ?? ""}`}>
+          <strong>{r.title}</strong>
+          <span>{r.note}</span>
+        </Link>
+      ))}
+    </nav>
   );
 }
 
@@ -359,9 +384,10 @@ function Feed() {
     <div className="card">
       <h2>What the agent did</h2>
       <p className="sub">
-        Every decision, approved or not. Full bundle: <a href={`${agentUrl}/api/evidence`} target="_blank" rel="noreferrer">evidence JSON</a>.
+        Every decision, approved or not, with its reason. Full bundle: <a href={`${agentUrl}/api/evidence`} target="_blank" rel="noreferrer">evidence JSON</a>{" "}
+        · on-chain: <Link href="/activity">vault activity</Link>.
       </p>
-      <ul className="feed">
+      <ul className="feed stacked">
         {(q.data ?? []).map((l) => (
           <li key={l.id}>
             <span className="when">{ago(l.ts)}</span>

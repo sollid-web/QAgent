@@ -21,6 +21,7 @@ import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useReadContract } from "wagmi";
 import { QR } from "@/components/QR";
+import { Scanner } from "@/components/Scanner";
 import { useOnline } from "@/components/useOnline";
 import { short } from "@/lib/order";
 import { fmt, store, toUnits, useVault } from "@/lib/qagent";
@@ -88,6 +89,8 @@ export default function RiderPage() {
   }, [key, touch]);
 
   const [making, setMaking] = useState(false);
+  const [scanMerchant, setScanMerchant] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
   async function makePasskey() {
     setError(null);
     setMaking(true);
@@ -182,8 +185,8 @@ export default function RiderPage() {
       <div className="page-head">
         <div>
           <p className="eyebrow">Rider · works offline</p>
-          <h1>Pay with a voucher</h1>
-          <p className="lede">
+          <h1>{current ? "Show this to the merchant" : "Pay with a voucher"}</h1>
+          <p className="lede" hidden={Boolean(current || passkey || account)}>
             Sign a voucher on this phone, no signal needed. The merchant scans it, checks it on their phone, and gets paid from money the
             business has already set aside.
           </p>
@@ -195,7 +198,6 @@ export default function RiderPage() {
 
       {current ? (
         <div className="card" style={{ maxWidth: 480, margin: "0 auto", width: "100%" }}>
-          <p className="eyebrow" style={{ textAlign: "center" }}>Show this to the merchant</p>
           <div className="big-amount">{fmt(current.amount)} tUSD8</div>
           <p className="faint" style={{ textAlign: "center", marginBottom: 14 }}>
             to {short(current.merchant)}
@@ -267,19 +269,57 @@ export default function RiderPage() {
               />
             ) : (
               <div className="form">
-                <label>
-                  Merchant
-                  <input className="field" value={merchant} onChange={(e) => setMerchant(e.target.value.trim())} placeholder="0x… merchant address" list="merchants" />
-                  <datalist id="merchants">
-                    {recent.map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                </label>
+                {scanMerchant ? (
+                  <Scanner
+                    onResult={(text) => {
+                      setScanMerchant(false);
+                      const a = text.trim().replace(/^ethereum:/i, "").split(/[@?]/)[0];
+                      if (isAddress(a)) {
+                        setMerchant(getAddress(a));
+                        setScanError(null);
+                      } else setScanError("That isn't a merchant's code. Ask them to open Get paid → Show my code.");
+                    }}
+                    onClose={() => setScanMerchant(false)}
+                  />
+                ) : (
+                  <button type="button" className="btn secondary" onClick={() => setScanMerchant(true)}>
+                    {isAddress(merchant) ? `Paying ${short(merchant)} · scan another` : "Scan the merchant's code"}
+                  </button>
+                )}
+                {scanError && <p className="err">{scanError}</p>}
+                <details className="more" open={!isAddress(merchant) && recent.length > 0}>
+                  <summary>{recent.length ? "Or pick a merchant you've paid, or type the address" : "Or type the merchant's address"}</summary>
+                  <div className="form" style={{ marginTop: 10 }}>
+                    {recent.length > 0 && (
+                      <div className="chips">
+                        {recent.slice(0, 4).map((m) => (
+                          <button key={m} type="button" aria-pressed={merchant.toLowerCase() === m.toLowerCase()} onClick={() => setMerchant(m)}>
+                            {short(m)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <input
+                      className="field"
+                      value={merchant}
+                      onChange={(e) => setMerchant(e.target.value.trim())}
+                      placeholder="0x… merchant address"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </div>
+                </details>
                 <label>
                   Amount (tUSD8)
-                  <input className="field" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.00" />
+                  <input className="field amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0.00" />
                 </label>
+                <div className="chips" role="group" aria-label="Quick amounts">
+                  {["0.10", "0.20", "0.50", "1.00"].map((a) => (
+                    <button key={a} type="button" aria-pressed={amount === a} onClick={() => setAmount(a)}>
+                      {a}
+                    </button>
+                  ))}
+                </div>
                 {isAddress(merchant) && !lineId && (
                   <p className="err">
                     {online

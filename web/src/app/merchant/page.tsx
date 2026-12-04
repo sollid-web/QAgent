@@ -14,7 +14,8 @@ import {
   type OfflineCheck,
   type Voucher,
 } from "@aevum-kit/aevum";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { QR } from "@/components/QR";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { Scanner } from "@/components/Scanner";
@@ -132,6 +133,11 @@ export default function MerchantPage() {
         const voucher = decodeVoucher(text);
         const check = await checkVoucherOffline(voucher, line, accepted, Math.floor(Date.now() / 1000));
         setCandidate({ voucher, check });
+        try {
+          navigator.vibrate?.(check.ok ? 60 : [90, 60, 90]);
+        } catch {
+          /* not supported */
+        }
       } catch (e) {
         setBadCode(e instanceof VoucherFormatError ? e.message : "Couldn't read that code.");
       }
@@ -171,11 +177,82 @@ export default function MerchantPage() {
     sync();
   }
 
+  // Back online with vouchers waiting: redeem them without being asked.
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (!online) {
+      autoTried.current = false;
+      return;
+    }
+    if (autoTried.current || redeeming || !accepted.some((a) => a.status === "pending" && !a.error)) return;
+    autoTried.current = true;
+    redeemAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, accepted]);
+  const [showCode, setShowCode] = useState(false);
+
   const now = Math.floor(Date.now() / 1000);
   const left = line ? spendableOffline(line, accepted) : 0n;
   const pending = accepted.filter((a) => a.status === "pending");
   const pendingTotal = pending.reduce((s, a) => s + a.voucher.amount, 0n);
   const redeemBy = line ? line.expiresAt - REDEEM_MARGIN_SECONDS : 0;
+
+  const lineCard = (
+    <div className="card">
+      {!line && <p className="step-label">Step 1 · while online</p>}
+      <h2>{line ? "Your credit line" : "Save your credit line"}</h2>
+      {!line && (
+        <p className="sub">Enter your merchant address once. This phone keeps a copy of your line, so it can check vouchers with no signal.</p>
+      )}
+      <div className="form">
+        <label>
+          Your merchant address
+          <input className="field" value={me} onChange={(e) => setMe(e.target.value.trim())} placeholder="0x…" autoComplete="off" spellCheck={false} />
+        </label>
+        <button type="button" className={`btn ${line ? "secondary" : "big"}`} disabled={!online || !isAddress(me) || syncing || !vault} onClick={sync}>
+          {syncing ? "Saving…" : !online ? "Go online to save the line" : line ? "Refresh line" : "Save line to this phone"}
+        </button>
+        {syncError && <p className="err">{syncError}</p>}
+      </div>
+      {line && (
+        <details className="more" style={{ marginTop: 14 }}>
+          <summary>Line details</summary>
+          <dl className="kv" style={{ marginTop: 12 }}>
+            <dt>Line limit</dt>
+            <dd>{fmt(line.limit)} tUSD8</dd>
+            <dt>Already paid out</dt>
+            <dd>{fmt(line.redeemed)} tUSD8</dd>
+            <dt>Waiting to redeem</dt>
+            <dd>{fmt(pendingTotal)} tUSD8</dd>
+            <dt>Vouchers from</dt>
+            <dd>
+              {short(line.issuer)}
+              {line.passkey ? " · passkey" : ""}
+            </dd>
+            <dt>Redeem before</dt>
+            <dd style={redeemBy < now ? { color: "var(--bad)" } : undefined}>{new Date(redeemBy * 1000).toLocaleString()}</dd>
+            <dt>Saved</dt>
+            <dd>{ago(line.fetchedAt)}</dd>
+          </dl>
+        </details>
+      )}
+      {isAddress(me) && (
+        <div style={{ marginTop: 12 }}>
+          <button type="button" className="btn ghost small" onClick={() => setShowCode((v) => !v)}>
+            {showCode ? "Hide my code" : "Show my code to riders"}
+          </button>
+          {showCode && (
+            <div style={{ marginTop: 12 }}>
+              <QR value={getAddress(me)} label="Merchant address" />
+              <p className="faint" style={{ textAlign: "center", marginTop: 8 }}>
+                Riders scan this to pay you. Works offline.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <main className="shell">
@@ -183,7 +260,7 @@ export default function MerchantPage() {
         <div>
           <p className="eyebrow">Merchant · works offline</p>
           <h1>Accept a voucher</h1>
-          <p className="lede">
+          <p className="lede" hidden={Boolean(line)}>
             Scan the rider&apos;s voucher. This phone checks it with no connection, against the credit line it saved the last time it was
             online. The money is already set aside for you.
           </p>
@@ -195,84 +272,68 @@ export default function MerchantPage() {
 
       <div className="grid-2">
         <div className="stack">
+          {!line && lineCard}
           <div className="card">
             {candidate ? (
               <Verdict candidate={candidate} onAccept={accept} onCancel={() => setCandidate(null)} />
             ) : (
               <>
-                <h2>Scan</h2>
-                <p className="sub">Point the camera at the rider&apos;s QR code, or paste the code they sent.</p>
+                {line ? (
+                  <div className="balance">
+                    <span>Safe to accept now</span>
+                    <strong className="num">{fmt(left)} tUSD8</strong>
+                    <span className="faint">
+                      Line #{line.lineId}
+                      {line.passkey ? " · rider signs with a fingerprint" : ""}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <p className="step-label">Step 2</p>
+                    <h2>Scan a voucher</h2>
+                  </>
+                )}
                 {scanning ? (
                   <Scanner onResult={inspect} onClose={() => setScanning(false)} />
                 ) : (
-                  <div className="form">
+                  <div className="form" style={{ marginTop: line ? 14 : 8 }}>
                     <button type="button" className="btn big" disabled={!line} onClick={() => setScanning(true)}>
-                      Scan voucher
+                      Scan rider&apos;s voucher
                     </button>
-                    <textarea
-                      className="field"
-                      style={{ minHeight: 80 }}
-                      value={paste}
-                      onChange={(e) => setPaste(e.target.value)}
-                      placeholder="or paste: qav1.…"
-                    />
-                    <button type="button" className="btn secondary" disabled={!paste.trim()} onClick={() => inspect(paste)}>
-                      Check code
-                    </button>
-                    {!line && <p className="faint">Save your credit line first (below), while online.</p>}
+                    <details className="paste">
+                      <summary>Got the code by message? Paste it</summary>
+                      <div className="form" style={{ marginTop: 10 }}>
+                        <textarea
+                          className="field"
+                          style={{ minHeight: 80 }}
+                          value={paste}
+                          onChange={(e) => setPaste(e.target.value)}
+                          placeholder="qav1.…"
+                        />
+                        <button type="button" className="btn secondary" disabled={!paste.trim()} onClick={() => inspect(paste)}>
+                          Check code
+                        </button>
+                      </div>
+                    </details>
+                    {!line && <p className="faint">Save your credit line first (step 1), while online.</p>}
                   </div>
                 )}
                 {badCode && <p className="err">{badCode}</p>}
               </>
             )}
           </div>
-
-          <div className="card">
-            <h2>Your credit line</h2>
-            <div className="form">
-              <label>
-                Your merchant address
-                <input className="field" value={me} onChange={(e) => setMe(e.target.value.trim())} placeholder="0x…" />
-              </label>
-              <button type="button" className="btn secondary" disabled={!online || !isAddress(me) || syncing || !vault} onClick={sync}>
-                {syncing ? "Saving…" : online ? "Save line to this phone" : "Go online to save the line"}
-              </button>
-              {syncError && <p className="err">{syncError}</p>}
-            </div>
-            {line && (
-              <dl className="kv" style={{ marginTop: 16 }}>
-                <dt>Safe to accept now</dt>
-                <dd style={{ color: "var(--good)" }}>{fmt(left)} tUSD8</dd>
-                <dt>Line limit</dt>
-                <dd>{fmt(line.limit)} tUSD8</dd>
-                <dt>Already paid out</dt>
-                <dd>{fmt(line.redeemed)} tUSD8</dd>
-                <dt>Waiting to redeem</dt>
-                <dd>{fmt(pendingTotal)} tUSD8</dd>
-                <dt>Vouchers from</dt>
-                <dd>
-                  {short(line.issuer)}
-                  {line.passkey ? " · passkey (fingerprint)" : ""}
-                </dd>
-                <dt>Line</dt>
-                <dd>#{line.lineId}</dd>
-                <dt>Redeem before</dt>
-                <dd style={redeemBy < now ? { color: "var(--bad)" } : undefined}>{new Date(redeemBy * 1000).toLocaleString()}</dd>
-                <dt>Saved</dt>
-                <dd>{ago(line.fetchedAt)}</dd>
-              </dl>
-            )}
-          </div>
+          {line && lineCard}
         </div>
 
         <div className="card">
           <h2>Accepted vouchers</h2>
           <p className="sub">
-            Redeem them when you&apos;re back online. Anyone can submit them, and the money always comes to you.
+            Back online, this phone redeems them by itself, and our relayer pays the fee. The money can only ever go to you.
           </p>
           <button type="button" className="btn" disabled={!online || pending.length === 0 || redeeming} onClick={redeemAll}>
-            {redeeming ? "Redeeming…" : pending.length ? `Redeem ${pending.length} (${fmt(pendingTotal)} tUSD8)` : "Nothing to redeem"}
+            {redeeming ? "Getting your money…" : pending.length ? `Redeem ${pending.length} (${fmt(pendingTotal)} tUSD8)` : "Nothing to redeem"}
           </button>
+          {pending.length > 0 && !online && <p className="faint" style={{ marginTop: 8 }}>These redeem by themselves when this phone is back online.</p>}
           <ul className="feed" style={{ marginTop: 12 }}>
             {accepted.map((a) => (
               <li key={a.voucher.voucherId} style={{ gridTemplateColumns: "76px minmax(0,1fr) auto" }}>

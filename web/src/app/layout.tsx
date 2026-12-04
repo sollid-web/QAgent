@@ -3,6 +3,7 @@ import { Inter, Inter_Tight, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { Header } from "@/components/Header";
 import { ServiceWorker } from "@/components/ServiceWorker";
+import { TableLabels } from "@/components/TableLabels";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -24,6 +25,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Header />
           {children}
           <ServiceWorker />
+          <TableLabels />
         </Providers>
       </body>
     </html>
