@@ -11,7 +11,7 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 | Live app | https://qagent-testnet.vercel.app (start at [/try](https://qagent-testnet.vercel.app/try)) |
 | Agent evidence (JSON) | https://qagent.sollid.workers.dev/api/evidence |
 | Demo video | _added at submission_ |
-| Vault on Aevum testnet | v3 (passkeys): [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562), block 4817433 · v2 history: [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
+| Vault on Aevum testnet | v3 (passkeys), **source verified on the explorer**: [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code), block 4817433 · v2 history: [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
 ### Live on Aevum: transactions you can open
