@@ -80,6 +80,7 @@ send "$PAYEE_NAME ($PAYEE)" "$NEW" "setPayee(address,bytes32,uint128,bool)" "$PA
 echo
 echo "4. Pointing the Workers at the new vault"
 if [ -n "${SKIP_WORKERS:-}" ]; then echo "  · skipped (SKIP_WORKERS)"; else (
+  pnpm install --silent >/dev/null 2>&1 || true   # new dependencies since your last pull
   cd agent
   npx wrangler d1 execute qagent --remote --command "DELETE FROM line_targets" >/dev/null && echo "  ✓ old line targets cleared"
   npx wrangler deploy -c wrangler.signer.toml --var "VAULT_ADDRESS:$NEW" >/dev/null && echo "  ✓ signer deployed"
