@@ -86,6 +86,9 @@ export async function pickModel(baseUrl: string, apiKey: string, fetchFn: typeof
   const hit = modelCache.get(baseUrl);
   if (hit) return hit;
   const res = await fetchFn(`${baseUrl}/models`, { headers: { authorization: `Bearer ${apiKey}` } });
+  if (res.status === 401 || res.status === 403) {
+    throw new ExtractError(`AI reader: ${new URL(baseUrl).host} rejected the key (HTTP ${res.status}). Check AI_API_KEY, or set AI_BASE_URL for its provider.`);
+  }
   if (!res.ok) throw new ExtractError(`AI reader: couldn't list models (HTTP ${res.status}). Set AI_MODEL.`);
   const ids = (((await res.json()) as { data?: { id: string }[] }).data ?? []).map((m) => m.id).filter((id) => !NOT_CHAT.test(id));
   const id = PREFERRED.map((re) => ids.find((m) => re.test(m))).find(Boolean) ?? ids[0];
@@ -109,6 +112,9 @@ async function askOpenAICompatible(text: string, apiKey: string, baseUrl: string
       ],
     }),
   });
+  if (res.status === 401 || res.status === 403) {
+    throw new ExtractError(`AI reader: ${new URL(baseUrl).host} rejected the key (HTTP ${res.status}). Check AI_API_KEY, or set AI_BASE_URL for its provider.`);
+  }
   if (!res.ok) throw new ExtractError(`AI reader failed: HTTP ${res.status} (${id})`);
   const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   return parseJson(body.choices?.[0]?.message?.content ?? "");
