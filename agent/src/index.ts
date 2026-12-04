@@ -80,7 +80,9 @@ function client(env: Env) {
 }
 
 function readerOptions(env: Env): ReaderOptions {
-  return { apiKey: env.AI_API_KEY, baseUrl: env.AI_BASE_URL, anthropicKey: env.ANTHROPIC_API_KEY, model: env.AI_MODEL };
+  // Trim: a key pasted with a stray space or newline would otherwise go to the wrong provider.
+  const t = (v?: string) => v?.trim() || undefined;
+  return { apiKey: t(env.AI_API_KEY), baseUrl: t(env.AI_BASE_URL), anthropicKey: t(env.ANTHROPIC_API_KEY), model: t(env.AI_MODEL) };
 }
 
 function signer(env: Env): Signer {
@@ -209,8 +211,9 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     } catch (e) {
       out.signerError = (e as Error).message;
     }
-    out.ai = env.AI_API_KEY
-      ? `on (${env.AI_MODEL || "auto"} via ${new URL(aiBaseUrl(env.AI_API_KEY, env.AI_BASE_URL)).host})`
+    const ro = readerOptions(env);
+    out.ai = ro.apiKey
+      ? `on (${ro.model || "auto"} via ${new URL(aiBaseUrl(ro.apiKey, ro.baseUrl)).host}, key ${ro.apiKey.slice(0, 4)}…)`
       : env.ANTHROPIC_API_KEY
         ? `on (${env.AI_MODEL || "claude-haiku-5-5"} via api.anthropic.com)`
         : "off (rules parser)";
