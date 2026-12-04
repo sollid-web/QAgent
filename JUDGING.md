@@ -11,15 +11,16 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 | Live app | https://qagent-testnet.vercel.app (start at [/try](https://qagent-testnet.vercel.app/try)) |
 | Agent evidence (JSON) | https://qagent.sollid.workers.dev/api/evidence |
 | Demo video | _added at submission_ |
-| Vault on Aevum testnet | [`0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
+| Vault on Aevum testnet | v3 (passkeys): [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562), block 4817433 · v2 history: [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
 ### Live on Aevum: transactions you can open
 
 | What happened | Transaction |
 |---|---|
-| The agent read invoice MNP-001, confirmed the payee name on-chain and paid Mama Nkechi Provisions 0.50 tUSD8 | [`0xb31e7edd…3200a37`](https://explorer-test.qday.info/tx/0xb31e7edd62c981ddcf72b0fa258b7d8fae916ec974d1236c1ab9778653200a37) |
-| A rider signed a 0.20 tUSD8 voucher with the phone in airplane mode; the merchant accepted it offline and redeemed it later (`VoucherRedeemed`, line #4, which the agent opened itself) | [`0x4d6332b6…b1bf30f`](https://explorer-test.qday.info/tx/0x4d6332b6988f4d5be39c3fb514f27563e6c318cb14ca8dab0b1bbf934b1bf30f) |
+| (v2) The agent read invoice MNP-001, confirmed the payee name on-chain and paid Mama Nkechi Provisions 0.50 tUSD8 | [`0xb31e7edd…3200a37`](https://explorer-test.qday.info/tx/0xb31e7edd62c981ddcf72b0fa258b7d8fae916ec974d1236c1ab9778653200a37) |
+| (v2) A rider signed a 0.20 tUSD8 voucher with the phone in airplane mode; the merchant accepted it offline and redeemed it later (`VoucherRedeemed`, line #4, which the agent opened itself) | [`0x4d6332b6…b1bf30f`](https://explorer-test.qday.info/tx/0x4d6332b6988f4d5be39c3fb514f27563e6c318cb14ca8dab0b1bbf934b1bf30f) |
+| (v3) A rider's **passkey** registered on-chain; the agent opened line #1 for it; the rider signed a voucher **with a fingerprint in airplane mode**; the merchant accepted it offline and redeemed it through the relayer | [`0xe4e8763a…3d1aac8`](https://explorer-test.qday.info/tx/0xe4e8763af6c2e366d7f21b1d2a60fb490be49cc1caa16fc425ad83d993d1aac8) |
 
 The agent's own log of every decision, with reasons, is in the evidence JSON above.
 
