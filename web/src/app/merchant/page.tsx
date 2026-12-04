@@ -82,7 +82,10 @@ export default function MerchantPage() {
         return;
       }
       // A passkey rider: save its public key too, so the phone can check vouchers offline.
-      const [px, py] = (await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "passkeys", args: [issuer] })) as readonly [Hex, Hex];
+      // (Vaults before v3 have no passkeys: treat as none.)
+      const [px, py] = (await client
+        .readContract({ address: vault, abi: qagentVaultAbi, functionName: "passkeys", args: [issuer] })
+        .catch(() => ["0x0", "0x0"])) as readonly [Hex, Hex];
       const l: CachedLine = {
         chainId,
         vault,
