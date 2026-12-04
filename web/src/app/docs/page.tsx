@@ -263,7 +263,7 @@ pnpm deploy:signer                            # no public URL: reached by servic
 npx wrangler secret put SIGNER_TOKEN          # same value as above
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put DAEMON_SECRET
-npx wrangler secret put ANTHROPIC_API_KEY     # optional: AI invoice reading
+npx wrangler secret put AI_API_KEY            # optional: AI invoice reading (Grok, Groq, OpenAI or Anthropic key)
 pnpm deploy:agent
 `}</Code>
             <h3>3. The web app (Vercel)</h3>

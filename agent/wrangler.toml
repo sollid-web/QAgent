@@ -1,5 +1,5 @@
 # QAgent daemon. Secrets (set with `wrangler secret put NAME`):
-#   ADMIN_TOKEN, DAEMON_SECRET, SIGNER_TOKEN, and optionally ANTHROPIC_API_KEY
+#   ADMIN_TOKEN, DAEMON_SECRET, SIGNER_TOKEN, and optionally AI_API_KEY (Grok, Groq, OpenAI) or ANTHROPIC_API_KEY
 name = "qagent"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
@@ -13,7 +13,7 @@ CHAIN_ID = "44005"
 EXPLORER_URL = "https://explorer-test.qday.info"
 VAULT_ADDRESS = "0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62"
 SIGNER_URL = "https://qagent-signer.sollid.workers.dev"
-AI_MODEL = "claude-haiku-5-5"
+AI_MODEL = ""    # empty: pick from the provider's model list
 
 [[d1_databases]]
 binding = "DB"

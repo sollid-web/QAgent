@@ -5,6 +5,7 @@ import { encodeFunctionData, getAddress, type Address } from "viem";
 import { payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { handle, runTick, type Env } from "../src/index";
 import { extractInvoice, parseByRules, validate } from "../src/extract";
+import { aiBaseUrl } from "@aevum-kit/aevum";
 import { checkSignRequest, payDigest, remoteSigner, SignerRefused } from "../src/signer";
 import signerWorker from "../src/signer-worker";
 import { addr, clients, deploy, KEYS, memoryDb, startAnvil } from "./helpers";
@@ -32,15 +33,27 @@ Due date: 2026-12-05`;
   });
 
   it("uses the AI reader when a key is set, and still validates what it returns", async () => {
-    const fakeFetch = (async () =>
-      new Response(
-        JSON.stringify({
-          content: [{ type: "text", text: `{"ref":"INV-7","payee_name":"Adebayo Foods Ltd","pay_to":"${addr(KEYS.supplier)}","amount":"12","due_date":null}` }],
-        }),
-      )) as unknown as typeof fetch;
-    const r = await extractInvoice("whatever the supplier sent", { apiKey: "test", fetchFn: fakeFetch });
+    const answer = `{"ref":"INV-7","payee_name":"Adebayo Foods Ltd","pay_to":"${addr(KEYS.supplier)}","amount":"12","due_date":null}`;
+    const fakeFetch = (async () => new Response(JSON.stringify({ content: [{ type: "text", text: answer }] }))) as unknown as typeof fetch;
+    const r = await extractInvoice("whatever the supplier sent", { anthropicKey: "test", fetchFn: fakeFetch });
     assert.equal(r.source, "ai");
     assert.equal(r.invoice.amount, 12_000_000n);
+  });
+
+  it("works with an OpenAI-compatible key (Grok, Groq), picking a chat model itself", async () => {
+    const answer = `{"ref":"INV-8","payee_name":"Adebayo Foods Ltd","pay_to":"${addr(KEYS.supplier)}","amount":"3.5","due_date":null}`;
+    const calls: { url: string; body?: { model: string } }[] = [];
+    const fakeFetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
+      if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "grok-imagine-image" }, { id: "grok-9" }, { id: "grok-9-fast" }] }));
+      return new Response(JSON.stringify({ choices: [{ message: { content: answer } }] }));
+    }) as unknown as typeof fetch;
+    const r = await extractInvoice("anything", { apiKey: "xai-test", fetchFn: fakeFetch });
+    assert.equal(r.invoice.amount, 3_500_000n);
+    assert.equal(calls[0].url, "https://api.x.ai/v1/models");
+    assert.equal(calls[1].url, "https://api.x.ai/v1/chat/completions");
+    assert.equal(calls[1].body?.model, "grok-9-fast");
+    assert.equal(aiBaseUrl("gsk_abc"), "https://api.groq.com/openai/v1");
   });
 });
 

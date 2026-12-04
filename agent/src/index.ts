@@ -17,7 +17,7 @@
  *   POST /api/tick       run one cycle now
  */
 import { createPublicClient, defineChain, formatUnits, getAddress, http, isAddress, parseUnits, type Address } from "viem";
-import { invoiceRefHash, qagentVaultAbi } from "@aevum-kit/aevum";
+import { aiBaseUrl, invoiceRefHash, qagentVaultAbi, type ReaderOptions } from "@aevum-kit/aevum";
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, validate } from "./extract";
@@ -37,6 +37,9 @@ export interface Env {
   SIGNER_TOKEN?: string;
   /** Development only: sign in-process instead of calling the signer Worker. */
   AGENT_PRIVATE_KEY?: string;
+  /** OpenAI-compatible key for the invoice reader: xAI Grok, Groq, OpenAI or another (AI_BASE_URL). */
+  AI_API_KEY?: string;
+  AI_BASE_URL?: string;
   ANTHROPIC_API_KEY?: string;
   AI_MODEL?: string;
   ALLOWED_ORIGIN?: string;
@@ -74,6 +77,10 @@ function client(env: Env) {
     rpcUrls: { default: { http: [env.RPC_URL] } },
   });
   return createPublicClient({ chain, transport: http(env.RPC_URL) });
+}
+
+function readerOptions(env: Env): ReaderOptions {
+  return { apiKey: env.AI_API_KEY, baseUrl: env.AI_BASE_URL, anthropicKey: env.ANTHROPIC_API_KEY, model: env.AI_MODEL };
 }
 
 function signer(env: Env): Signer {
@@ -139,7 +146,7 @@ async function addInvoice(env: Env, request: Request) {
   const text = typeof body.text === "string" ? body.text : "";
   try {
     if (text) {
-      const r = await extractInvoice(text, { apiKey: env.ANTHROPIC_API_KEY, model: env.AI_MODEL });
+      const r = await extractInvoice(text, readerOptions(env));
       extracted = r.invoice;
       source = r.source;
     } else {
@@ -202,7 +209,11 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     } catch (e) {
       out.signerError = (e as Error).message;
     }
-    out.ai = env.ANTHROPIC_API_KEY ? "on" : "off (rules parser)";
+    out.ai = env.AI_API_KEY
+      ? `on (${env.AI_MODEL || "auto"} via ${new URL(aiBaseUrl(env.AI_API_KEY, env.AI_BASE_URL)).host})`
+      : env.ANTHROPIC_API_KEY
+        ? `on (${env.AI_MODEL || "claude-haiku-5-5"} via api.anthropic.com)`
+        : "off (rules parser)";
     return json(env, out);
   }
 
