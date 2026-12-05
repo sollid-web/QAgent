@@ -5,7 +5,7 @@ import { encodeFunctionData, getAddress, type Address } from "viem";
 import { payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { handle, runTick, type Env } from "../src/index";
 import { extractInvoice, parseByRules, validate } from "../src/extract";
-import { aiBaseUrl, redFlags } from "@aevum-kit/aevum";
+import { aiBaseUrl, redFlags, validatePlan } from "@aevum-kit/aevum";
 import { checkSignRequest, payDigest, remoteSigner, SignerRefused } from "../src/signer";
 import signerWorker from "../src/signer-worker";
 import { addr, clients, deploy, KEYS, memoryDb, startAnvil } from "./helpers";
@@ -49,6 +49,32 @@ Due date: 2026-12-05`;
     const fakeFetch = (async () => new Response(JSON.stringify({ choices: [{ message: { content: answer } }] }))) as unknown as typeof fetch;
     const r = await extractInvoice("URGENT: pay now", { apiKey: "gsk_x", model: "m", fetchFn: fakeFetch });
     assert.deepEqual(r.warnings, ["Pushes for urgency", "Name differs from sender"]);
+  });
+
+  it("turns plain words into rule changes, and refuses addresses the owner didn't write", () => {
+    const me = addr(KEYS.supplier);
+    const text = `Add Adebayo Foods ${me} with 2 a day, approve anything over 1.5, and pause the agent`;
+    const plan = validatePlan(
+      {
+        changes: [
+          { type: "payee", name: "Adebayo Foods", address: me, daily_cap: "2" },
+          { type: "limits", approval_threshold: "1.5" },
+          { type: "pause", paused: true },
+          { type: "merchant", address: addr(KEYS.attacker), allow: true },
+          { type: "limits", daily_cap: "lots" },
+          { type: "nonsense" },
+        ],
+        notes: ["ok"],
+      },
+      text,
+    );
+    assert.deepEqual(plan.changes, [
+      { type: "payee", name: "Adebayo Foods", address: me, dailyCap: 2_000_000n, remove: false },
+      { type: "limits", maxPerPayment: undefined, dailyCap: undefined, approvalThreshold: 1_500_000n },
+      { type: "pause", paused: true },
+    ]);
+    assert.ok(plan.notes.some((n) => n.includes("isn't in what you wrote")));
+    assert.ok(plan.notes.some((n) => n.includes("isn't an amount")));
   });
 
   it("works with an OpenAI-compatible key (Grok, Groq), picking a chat model itself", async () => {

@@ -17,7 +17,7 @@
  *   POST /api/tick       run one cycle now
  */
 import { createPublicClient, defineChain, formatUnits, getAddress, http, isAddress, parseUnits, type Address } from "viem";
-import { aiBaseUrl, invoiceRefHash, qagentVaultAbi, type ReaderOptions } from "@aevum-kit/aevum";
+import { aiBaseUrl, invoiceRefHash, planRules, qagentVaultAbi, type ReaderOptions } from "@aevum-kit/aevum";
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
@@ -149,15 +149,8 @@ async function readOnly(env: Env, request: Request) {
   const body = (await request.json().catch(() => ({}))) as { text?: unknown };
   const text = typeof body.text === "string" ? body.text.slice(0, 3000) : "";
   if (!text.trim()) return json(env, { error: "send { text }" }, 400);
-  const t = now();
-  const ip = request.headers.get("cf-connecting-ip") ?? "?";
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS reads (ip TEXT NOT NULL, ts INTEGER NOT NULL)").run();
-  const mine = await env.DB.prepare("SELECT COUNT(*) AS n FROM reads WHERE ip = ? AND ts > ?").bind(ip, t - 600).first<{ n: number }>();
-  const all = await env.DB.prepare("SELECT COUNT(*) AS n FROM reads WHERE ts > ?").bind(t - 3600).first<{ n: number }>();
-  const admin = env.ADMIN_TOKEN && request.headers.get("authorization") === `Bearer ${env.ADMIN_TOKEN}`;
-  if (!admin && ((mine?.n ?? 0) >= 15 || (all?.n ?? 0) >= 300)) return json(env, { error: "Too many reads; try again in a few minutes." }, 429);
-  await env.DB.prepare("INSERT INTO reads (ip, ts) VALUES (?, ?)").bind(ip, t).run();
-  await env.DB.prepare("DELETE FROM reads WHERE ts < ?").bind(t - 86400).run();
+  const limited = await rateLimit(env, request);
+  if (limited) return limited;
   try {
     const r = await extractInvoice(text, readerOptions(env));
     return json(env, { source: r.source, warnings: r.warnings, invoice: { ...r.invoice, amount: r.invoice.amount.toString() } });
@@ -165,6 +158,38 @@ async function readOnly(env: Env, request: Request) {
     if (e instanceof ExtractError) return json(env, { error: e.message, warnings: redFlags(text) }, 422);
     return json(env, { error: "The reader is unavailable right now." }, 503);
   }
+}
+
+/**
+ * Public: turn the owner's plain words into proposed rule changes. Nothing is changed here: the
+ * owner's wallet signs each change in the web app. Same rate limit as /api/read.
+ */
+async function planOnly(env: Env, request: Request) {
+  const body = (await request.json().catch(() => ({}))) as { text?: unknown };
+  const text = typeof body.text === "string" ? body.text : "";
+  const limited = await rateLimit(env, request);
+  if (limited) return limited;
+  try {
+    const plan = await planRules(text, readerOptions(env));
+    return json(env, JSON.parse(JSON.stringify(plan, (_, v) => (typeof v === "bigint" ? v.toString() : v))));
+  } catch (e) {
+    if (e instanceof ExtractError) return json(env, { error: e.message }, 422);
+    return json(env, { error: "The AI is unavailable right now." }, 503);
+  }
+}
+
+/** Per-IP and overall limits for the public AI endpoints, so the AI key can't be run up. */
+async function rateLimit(env: Env, request: Request): Promise<Response | null> {
+  const t = now();
+  const ip = request.headers.get("cf-connecting-ip") ?? "?";
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS reads (ip TEXT NOT NULL, ts INTEGER NOT NULL)").run();
+  const mine = await env.DB.prepare("SELECT COUNT(*) AS n FROM reads WHERE ip = ? AND ts > ?").bind(ip, t - 600).first<{ n: number }>();
+  const all = await env.DB.prepare("SELECT COUNT(*) AS n FROM reads WHERE ts > ?").bind(t - 3600).first<{ n: number }>();
+  const admin = env.ADMIN_TOKEN && request.headers.get("authorization") === `Bearer ${env.ADMIN_TOKEN}`;
+  if (!admin && ((mine?.n ?? 0) >= 15 || (all?.n ?? 0) >= 300)) return json(env, { error: "Too many requests; try again in a few minutes." }, 429);
+  await env.DB.prepare("INSERT INTO reads (ip, ts) VALUES (?, ?)").bind(ip, t).run();
+  await env.DB.prepare("DELETE FROM reads WHERE ts < ?").bind(t - 86400).run();
+  return null;
 }
 
 async function addInvoice(env: Env, request: Request) {
@@ -229,6 +254,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   if (method === "OPTIONS") return new Response(null, { headers: cors(env) });
 
   if (path === "/api/read" && method === "POST") return readOnly(env, request);
+  if (path === "/api/plan" && method === "POST") return planOnly(env, request);
 
   if (path === "/api/health" && method === "GET") {
     const out: Record<string, unknown> = { chainId: Number(env.CHAIN_ID), vault: env.VAULT_ADDRESS };

@@ -8,3 +8,4 @@ export * from "./voucher";
 export * from "./keystore";
 export * from "./invoice";
 export * from "./passkey";
+export * from "./intent";

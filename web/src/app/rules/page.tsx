@@ -5,6 +5,7 @@ import { useState } from "react";
 import { isAddress, type Address } from "viem";
 import { useReadContracts } from "wagmi";
 import { short } from "@/lib/order";
+import { PlainRules } from "@/components/PlainRules";
 import { agentUrl } from "@/lib/env";
 import { fmt, toUnits, useAgent, useIsOwner, useVault, useVaultAction, useVaultEvents } from "@/lib/qagent";
 
@@ -35,6 +36,7 @@ export default function RulesPage() {
               </p>
             </div>
           )}
+          <PlainRules isOwner={isOwner} />
           <div className="grid-2">
             <div className="stack">
               <Payees isOwner={isOwner} />

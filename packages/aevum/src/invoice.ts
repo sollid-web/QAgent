@@ -121,7 +121,7 @@ export async function pickModel(baseUrl: string, apiKey: string, fetchFn: typeof
   return id;
 }
 
-async function askOpenAICompatible(text: string, apiKey: string, baseUrl: string, model: string | undefined, fetchFn: typeof fetch) {
+async function askOpenAICompatible(text: string, apiKey: string, baseUrl: string, model: string | undefined, fetchFn: typeof fetch, system = SYSTEM, tag = "invoice") {
   const id = model || (await pickModel(baseUrl, apiKey, fetchFn));
   const call = () => fetchFn(`${baseUrl}/chat/completions`, {
     method: "POST",
@@ -131,8 +131,8 @@ async function askOpenAICompatible(text: string, apiKey: string, baseUrl: string
       temperature: 0,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: SYSTEM },
-        { role: "user", content: `<invoice>\n${text}\n</invoice>` },
+        { role: "system", content: system },
+        { role: "user", content: `<${tag}>\n${text}\n</${tag}>` },
       ],
     }),
   });
@@ -151,7 +151,7 @@ async function askOpenAICompatible(text: string, apiKey: string, baseUrl: string
   return parseJson(body.choices?.[0]?.message?.content ?? "");
 }
 
-async function askAnthropic(text: string, apiKey: string, model: string, fetchFn: typeof fetch) {
+async function askAnthropic(text: string, apiKey: string, model: string, fetchFn: typeof fetch, system = SYSTEM, tag = "invoice") {
   const res = await fetchFn("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -161,14 +161,22 @@ async function askAnthropic(text: string, apiKey: string, model: string, fetchFn
     },
     body: JSON.stringify({
       model,
-      max_tokens: 400,
-      system: SYSTEM,
-      messages: [{ role: "user", content: `<invoice>\n${text}\n</invoice>` }],
+      max_tokens: 800,
+      system,
+      messages: [{ role: "user", content: `<${tag}>\n${text}\n</${tag}>` }],
     }),
   });
   if (!res.ok) throw new ExtractError(`AI reader failed: HTTP ${res.status}`);
   const body = (await res.json()) as { content?: { type: string; text?: string }[] };
   return parseJson(body.content?.find((c) => c.type === "text")?.text ?? "");
+}
+
+/** Ask the configured model for a JSON object, with any system prompt. */
+export async function askModelJson(system: string, tag: string, text: string, opts: ReaderOptions): Promise<Record<string, unknown>> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  if (opts.apiKey) return askOpenAICompatible(text, opts.apiKey, aiBaseUrl(opts.apiKey, opts.baseUrl), opts.model, fetchFn, system, tag);
+  if (opts.anthropicKey) return askAnthropic(text, opts.anthropicKey, opts.model || "claude-haiku-5-5", fetchFn, system, tag);
+  throw new ExtractError("No AI key is set on the agent");
 }
 
 const FIELD_ALIASES: Record<string, string> = {
