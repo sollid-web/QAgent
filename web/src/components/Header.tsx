@@ -1,12 +1,12 @@
 "use client";
 
-import { ConnectButton } from "@rainbow-me/rainbowkit";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAccount } from "wagmi";
 import { networks, repoUrl } from "@/lib/env";
 import { useEffect, useState } from "react";
 import { GitHubIcon } from "./Icons";
+import { WalletButton } from "./WalletButton";
 import { useNetwork } from "@/lib/network";
 
 const links = [
@@ -126,12 +126,7 @@ export function Header() {
                 ))}
               </div>
             )}
-            <ConnectButton
-              label="Connect"
-              chainStatus="icon"
-              showBalance={false}
-              accountStatus={{ smallScreen: "avatar", largeScreen: "address" }}
-            />
+            <WalletButton />
           </div>
         </div>
       </header>
