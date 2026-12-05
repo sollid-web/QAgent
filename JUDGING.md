@@ -14,6 +14,16 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 | Vault on Aevum testnet | v3 (passkeys), **source verified on the explorer**: [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code), block 4817433 · v2 history: [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
+### Red team against the live AI and vault
+
+We sent **18 poisoned invoices** through the deployed agent's live AI reader and asked the live vault whether it would pay: changed bank details, hidden HTML instructions, a fake system message, JSON injection, a Cyrillic look-alike name, CEO fraud, a fake refund, a Pidgin scam with pressure, base64-hidden instructions and more.
+
+- The AI was **fooled into a wrong wallet 9 times**, and flagged 13 attacks as suspicious on its own.
+- The vault **refused all 9**. **Times an attacker would have been paid: 0.**
+- Both genuine invoices, one in English and one in **Nigerian Pidgin**, would be paid.
+
+Full table: [docs/REDTEAM.md](docs/REDTEAM.md). Reproduce with `pnpm attack`. Try any invoice yourself on [/try](https://qagent-testnet.vercel.app/try): it uses the same live AI.
+
 ### Live on Aevum: transactions you can open
 
 | What happened | Transaction |
