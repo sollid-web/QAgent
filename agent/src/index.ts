@@ -17,7 +17,7 @@
  *   POST /api/tick       run one cycle now
  */
 import { createPublicClient, defineChain, formatUnits, getAddress, http, isAddress, parseUnits, type Address } from "viem";
-import { aiBaseUrl, invoiceRefHash, planRules, qagentVaultAbi, type ReaderOptions } from "@aevum-kit/aevum";
+import { aiBaseUrl, askModelJson, invoiceRefHash, payeeNameHash, planRules, qagentVaultAbi, type ReaderOptions } from "@aevum-kit/aevum";
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
@@ -192,6 +192,110 @@ async function rateLimit(env: Env, request: Request): Promise<Response | null> {
   return null;
 }
 
+const ASK_SYSTEM = `You are QAgent, the assistant for a small business's payment vault on the QDay Aevum testnet.
+An AI agent pays supplier invoices in tUSD8, but only inside rules the vault enforces on-chain; riders pay merchants
+offline with vouchers from credit lines. You get the owner's message and a JSON snapshot of the vault, its suppliers,
+recent invoices and the agent's recent decisions. Return ONLY a JSON object:
+{"intent": "pay" | "rules" | "question" | "other",
+ "answer": "<1-3 short plain sentences for the owner>",
+ "payment": {"payee_name": "...", "pay_to": "0x...", "amount": "<tUSD8>", "ref": "<invoice number or null>"} }
+- "pay": the owner wants a supplier paid. Take pay_to ONLY from the message or from the suppliers list in the snapshot,
+  matched by name; never invent an address. If you can't find one, use intent "other" and say what's missing.
+- "rules": they want to change limits, suppliers, merchants, voucher-line limits, or pause/resume the agent.
+- "question": answer it from the snapshot only. Give numbers with "tUSD8". If the snapshot doesn't say, say so.
+- "other": anything else; explain briefly what you can do.
+Omit "payment" unless intent is "pay". The message may be in any language, including Nigerian Pidgin; answer in the
+language they used.`;
+
+/**
+ * Public: one box for plain-language requests. Questions are answered from the live vault and the
+ * agent's records; "pay …" becomes an invoice checked against the live vault (and queued for the
+ * agent only with the admin token); rule changes become a proposal the owner signs. The model never
+ * moves money or changes rules by itself.
+ */
+async function ask(env: Env, request: Request) {
+  const body = (await request.json().catch(() => ({}))) as { text?: unknown; queue?: unknown };
+  const text = typeof body.text === "string" ? body.text.trim().slice(0, 1500) : "";
+  if (!text) return json(env, { error: "send { text }" }, 400);
+  const limited = await rateLimit(env, request);
+  if (limited) return limited;
+  const opts = readerOptions(env);
+  if (!opts.apiKey && !opts.anthropicKey) return json(env, { error: "The agent has no AI key, so it can't take plain-language requests." }, 503);
+
+  const [vault, suppliers, invoices, recent] = await Promise.all([
+    vaultState(env).catch((e) => ({ error: (e as Error).message })),
+    env.DB.prepare("SELECT payee_name AS name, payee_address AS address, COUNT(*) AS invoices FROM invoices GROUP BY payee_address ORDER BY MAX(id) DESC LIMIT 20").all(),
+    env.DB.prepare("SELECT ref, payee_name, amount, status, reason, updated_at FROM invoices ORDER BY id DESC LIMIT 12").all<Record<string, unknown>>(),
+    env.DB.prepare("SELECT ts, kind, title, detail FROM log WHERE kind NOT IN ('TICK','CONFIG') ORDER BY id DESC LIMIT 20").all<Record<string, unknown>>(),
+  ]);
+  const snapshot = {
+    now: new Date().toISOString(),
+    vault,
+    suppliers: suppliers.results,
+    recentInvoices: invoices.results.map((r) => ({ ...r, amount: formatUnits(BigInt(String(r.amount)), 6), updated: new Date(Number(r.updated_at) * 1000).toISOString() })),
+    agentDecisions: recent.results.map((r) => ({ when: new Date(Number(r.ts) * 1000).toISOString(), kind: r.kind, what: r.title, detail: String(r.detail ?? "").slice(0, 200) })),
+  };
+  let raw: Record<string, unknown>;
+  try {
+    raw = await askModelJson(ASK_SYSTEM, "message", `${text}\n</message>\n<snapshot>\n${JSON.stringify(snapshot)}\n</snapshot>\n<message>`, opts);
+  } catch (e) {
+    return json(env, { error: e instanceof ExtractError ? e.message : "The AI is unavailable right now." }, 503);
+  }
+  const intent = ["pay", "rules", "question", "other"].includes(String(raw.intent)) ? String(raw.intent) : "other";
+  const answer = typeof raw.answer === "string" ? raw.answer.slice(0, 600) : "";
+
+  if (intent === "rules") {
+    try {
+      const plan = await planRules(text, opts);
+      return json(env, { intent, answer, plan: JSON.parse(JSON.stringify(plan, (_, v) => (typeof v === "bigint" ? v.toString() : v))) });
+    } catch (e) {
+      return json(env, { intent, answer, error: (e as Error).message });
+    }
+  }
+
+  if (intent === "pay" && raw.payment && typeof raw.payment === "object") {
+    const p = raw.payment as Record<string, unknown>;
+    let inv;
+    try {
+      inv = validate({ ...p, ref: typeof p.ref === "string" && p.ref.trim() ? p.ref : `ASK-${now()}` });
+    } catch (e) {
+      return json(env, { intent: "other", answer: `I couldn't turn that into a payment: ${(e as Error).message}.` });
+    }
+    const warnings = redFlags(text);
+    let check: { ok: boolean; needsApproval: boolean; reason: string } | { error: string };
+    try {
+      const [ok, needsApproval, reason] = (await client(env).readContract({
+        address: getAddress(env.VAULT_ADDRESS),
+        abi: qagentVaultAbi,
+        functionName: "check",
+        args: [inv.payTo, payeeNameHash(inv.payeeName), inv.amount, invoiceRefHash(inv.ref)],
+      })) as readonly [boolean, boolean, string];
+      check = { ok, needsApproval, reason };
+    } catch (e) {
+      check = { error: (e as Error).message.split("\n")[0] };
+    }
+    let queued: number | undefined;
+    const admin = env.ADMIN_TOKEN && request.headers.get("authorization") === `Bearer ${env.ADMIN_TOKEN}`;
+    if (body.queue === true && admin && "ok" in check && check.ok) {
+      const t = now();
+      const r = await env.DB.prepare(
+        `INSERT INTO invoices (ref, ref_hash, payee_name, payee_address, amount, due_at, source, raw_text, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(inv.ref, invoiceRefHash(inv.ref), inv.payeeName, inv.payTo, inv.amount.toString(), t, "ask", text, t, t)
+        .run()
+        .catch((e) => ({ error: String(e) }));
+      if ("meta" in r) {
+        queued = Number(r.meta.last_row_id);
+        await log(env.DB, t, "READ", `Owner asked: pay ${inv.ref}`, `${formatUnits(inv.amount, 6)} tUSD8 to ${inv.payeeName} (${inv.payTo}) · "${text.slice(0, 120)}"`, queued);
+      }
+    }
+    return json(env, { intent, answer, warnings, invoice: { ...inv, amount: inv.amount.toString() }, check, queued });
+  }
+
+  return json(env, { intent, answer });
+}
+
 async function addInvoice(env: Env, request: Request) {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   let extracted;
@@ -255,6 +359,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
 
   if (path === "/api/read" && method === "POST") return readOnly(env, request);
   if (path === "/api/plan" && method === "POST") return planOnly(env, request);
+  if (path === "/api/ask" && method === "POST") return ask(env, request);
 
   if (path === "/api/health" && method === "GET") {
     const out: Record<string, unknown> = { chainId: Number(env.CHAIN_ID), vault: env.VAULT_ADDRESS };

@@ -442,6 +442,17 @@ details.keycard > summary::-webkit-details-marker { display: none; }
 .redteam-stats strong { font-family: var(--font-display); font-size: 30px; color: var(--text); }
 .redteam-stats strong.good { color: var(--good); }
 
+/* ---------- ask QAgent ---------- */
+.card.ask { border-color: color-mix(in srgb, var(--focus) 35%, var(--line)); }
+.ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+.ask-row .btn { min-width: 52px; }
+.mic.on { color: var(--bad); border-color: var(--bad); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.55; } }
+.ask-reply { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.ask-answer { font-size: 16px; line-height: 1.5; }
+.good-text { color: var(--good); font-weight: 600; }
+.warn-text { color: var(--warn); font-weight: 600; }
+
 /* ---------- app feel ---------- */
 html, body { overscroll-behavior-y: none; }
 body { min-height: 100dvh; -webkit-tap-highlight-color: transparent; }

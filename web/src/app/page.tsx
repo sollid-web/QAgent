@@ -1,6 +1,7 @@
 "use client";
 
 import { TxLink } from "@/components/TxSheet";
+import { AskBar } from "@/components/AskBar";
 import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -50,6 +51,7 @@ export default function Dashboard() {
   return (
     <main className="shell">
       <Head />
+      <AskBar />
       <StartHere />
 
       <div className="section-head" id="dashboard">

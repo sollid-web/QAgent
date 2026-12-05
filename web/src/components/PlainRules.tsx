@@ -1,7 +1,7 @@
 "use client";
 
 import { payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Address } from "viem";
 import { useReadContracts } from "wagmi";
 import { agentUrl } from "@/lib/env";
@@ -41,15 +41,26 @@ export function PlainRules({ isOwner }: { isOwner: boolean }) {
   });
   const linePolicy = (lp.data as readonly { result?: unknown }[] | undefined)?.[0]?.result as readonly [bigint, bigint, bigint] | undefined;
 
+  // Arrived from "Ask QAgent" on Home with ?ask=…: fill it in and read it straight away.
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("ask");
+    if (q) {
+      setText(q);
+      ask(q);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   if (!agentUrl) return null;
 
-  async function ask() {
+  async function ask(q = text) {
     setBusy(true);
     setError(null);
     setPlan(null);
     setDone({});
     try {
-      const res = await fetch(`${agentUrl}/api/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+      const res = await fetch(`${agentUrl}/api/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: q }) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       setPlan(body);
@@ -143,7 +154,7 @@ export function PlainRules({ isOwner }: { isOwner: boolean }) {
             </button>
           ))}
         </div>
-        <button type="button" className="btn" disabled={busy || !text.trim()} onClick={ask}>
+        <button type="button" className="btn" disabled={busy || !text.trim()} onClick={() => ask()}>
           {busy ? "Reading…" : "Show me the changes"}
         </button>
         {error && <p className="err">{error}</p>}
