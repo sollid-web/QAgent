@@ -2,6 +2,7 @@
 
 import { TxLink } from "@/components/TxSheet";
 import { AskBar } from "@/components/AskBar";
+import { plainText, STEP } from "@/lib/plain";
 import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -384,7 +385,7 @@ type Group = { key: string; items: AgentLog[] };
 
 /** Library errors carry request dumps; people need the first sentence. */
 function plain(detail: string): string {
-  const cut = detail.split(/\s(?:URL:|Request body:|Raw Call Arguments:|Contract Call:|Docs:|Details:|Version:)/)[0];
+  const cut = plainText(detail);
   return cut.length > 220 ? `${cut.slice(0, 217)}…` : cut;
 }
 
@@ -429,8 +430,8 @@ function Feed() {
     <div className="card">
       <h2>What the agent did</h2>
       <p className="sub">
-        Every decision, approved or not, with its reason. Tap one to see each step. Full bundle:{" "}
-        <a href={`${agentUrl}/api/evidence`} target="_blank" rel="noreferrer">evidence JSON</a> · on-chain: <Link href="/activity">vault activity</Link>.
+        Every decision, approved or not, with its reason. Tap one to see each step. See also <Link href="/evidence">the evidence</Link> and{" "}
+        <Link href="/activity">everything the vault did on-chain</Link>.
       </p>
       <div className="proofs">
         {groups.map((g) => {
@@ -443,7 +444,7 @@ function Feed() {
             <details key={g.key} className={`proof ${out.tone}`}>
               <summary>
                 <span className={`status-pill ${out.tone}`}>{out.label}</span>
-                <span className="proof-title">{head.title}</span>
+                <span className="proof-title">{plain(head.title)}</span>
                 <span className="proof-meta">
                   {head.detail && <span className="proof-detail">{plain(head.detail)}</span>}
                   <span>
@@ -455,9 +456,9 @@ function Feed() {
               <ol className="proof-steps">
                 {steps.map((l) => (
                   <li key={l.id}>
-                    <span className={`kind ${l.kind}`}>{l.kind}</span>
+                    <span className={`kind ${l.kind}`}>{STEP[l.kind] ?? l.kind.toLowerCase()}</span>
                     <span>
-                      {l.title}
+                      {plain(l.title)}
                       {l.detail && <div className="detail">{plain(l.detail)}</div>}
                     </span>
                   </li>

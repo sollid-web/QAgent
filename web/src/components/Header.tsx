@@ -29,6 +29,7 @@ const tabs = [
 const more = [
   { href: "/rules", label: "Rules", note: "Payees, limits and voucher lines (owner)" },
   { href: "/activity", label: "Activity", note: "Everything the vault did on-chain" },
+  { href: "/evidence", label: "Evidence", note: "Invoices paid and refused, vouchers, uptime" },
   { href: "/docs", label: "Docs", note: "How it works, security and tests" },
 ];
 
