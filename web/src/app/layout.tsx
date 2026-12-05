@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { Header } from "@/components/Header";
 import { ServiceWorker } from "@/components/ServiceWorker";
 import { TableLabels } from "@/components/TableLabels";
+import { LiveAgentToasts, Toaster } from "@/components/Toasts";
+import { TxSheet } from "@/components/TxSheet";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -34,6 +36,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           {children}
           <ServiceWorker />
           <TableLabels />
+          <Toaster />
+          <LiveAgentToasts />
+          <TxSheet />
         </Providers>
       </body>
     </html>

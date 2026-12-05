@@ -23,6 +23,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useReadContract } from "wagmi";
 import { QR } from "@/components/QR";
 import { Scanner } from "@/components/Scanner";
+import { toast } from "@/components/Toasts";
 import { useOnline } from "@/components/useOnline";
 import { short } from "@/lib/order";
 import { fmt, store, toUnits, useVault } from "@/lib/qagent";
@@ -169,6 +170,7 @@ export default function RiderPage() {
       store.set(MERCHANTS, r);
       setRecent(r);
       setCurrent(v);
+      toast({ tone: "good", title: `Signed ${fmt(v.amount)} tUSD8`, detail: online ? "Show the code to the merchant" : "No signal needed: show the code to the merchant" });
       setAmount("");
       setCopied(false);
       if (!passkey) touch();

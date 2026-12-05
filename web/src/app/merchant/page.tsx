@@ -17,6 +17,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QR } from "@/components/QR";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { TxLink } from "@/components/TxSheet";
+import { toast } from "@/components/Toasts";
 import { useAccount, usePublicClient } from "wagmi";
 import { Scanner } from "@/components/Scanner";
 import { useOnline } from "@/components/useOnline";
@@ -179,6 +181,11 @@ export default function MerchantPage() {
   function accept() {
     if (!candidate?.check.ok) return;
     saveAccepted([{ voucher: candidate.voucher, acceptedAt: Math.floor(Date.now() / 1000), status: "pending" }, ...accepted]);
+    toast({
+      tone: "good",
+      title: `Accepted ${fmt(candidate.voucher.amount)} tUSD8`,
+      detail: online ? "Redeeming now" : "It redeems by itself when you're back online",
+    });
     setCandidate(null);
     setPaste("");
   }
@@ -198,6 +205,7 @@ export default function MerchantPage() {
         if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
         if (body.hash && client) await client.waitForTransactionReceipt({ hash: body.hash });
         list[i] = { ...list[i], status: "redeemed", txHash: body.hash, error: undefined };
+        toast({ tone: "good", title: `Paid: ${fmt(list[i].voucher.amount)} tUSD8 is in your wallet`, detail: `Settled on ${net.label}`, tx: body.hash });
       } catch (e) {
         list[i] = { ...list[i], error: (e as Error).message };
       }
@@ -374,9 +382,9 @@ export default function MerchantPage() {
                   {a.error && <div className="detail err">{a.error}</div>}
                   {a.txHash && net.hasExplorer && (
                     <div className="detail">
-                      <a href={txUrl(a.txHash)} target="_blank" rel="noreferrer">
+                      <TxLink hash={a.txHash}>
                         {short(a.txHash)}
-                      </a>
+                      </TxLink>
                     </div>
                   )}
                 </span>

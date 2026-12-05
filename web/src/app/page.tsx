@@ -1,5 +1,6 @@
 "use client";
 
+import { TxLink } from "@/components/TxSheet";
 import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -350,9 +351,9 @@ function Invoices() {
                 <td>
                   {i.tx_hash ? (
                     v.net.hasExplorer ? (
-                      <a href={txUrl(i.tx_hash)} target="_blank" rel="noreferrer" className="mono">
+                      <TxLink hash={i.tx_hash} className="mono">
                         {short(i.tx_hash)}
-                      </a>
+                      </TxLink>
                     ) : (
                       <span className="mono faint">{short(i.tx_hash)}</span>
                     )
@@ -452,9 +453,9 @@ function Feed() {
                 ))}
               </ol>
               {tx && (
-                <a className="proof-tx" href={txUrl(tx)} target="_blank" rel="noreferrer">
-                  See it on the explorer →
-                </a>
+                <TxLink className="proof-tx" hash={tx}>
+                  What happened on-chain →
+                </TxLink>
               )}
             </details>
           );
