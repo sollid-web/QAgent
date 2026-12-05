@@ -76,7 +76,8 @@ function client(env: Env) {
     nativeCurrency: { name: "tQDAY", symbol: "tQDAY", decimals: 18 },
     rpcUrls: { default: { http: [env.RPC_URL] } },
   });
-  return createPublicClient({ chain, transport: http(env.RPC_URL) });
+  // Aevum's public RPC sometimes stalls: give each call 15s, retry three times with backoff.
+  return createPublicClient({ chain, transport: http(env.RPC_URL, { timeout: 15_000, retryCount: 3, retryDelay: 400 }) });
 }
 
 function readerOptions(env: Env): ReaderOptions {
