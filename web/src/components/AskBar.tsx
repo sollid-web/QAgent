@@ -76,6 +76,7 @@ export function AskBar() {
       if (queue && token) headers.authorization = `Bearer ${token}`;
       const res = await fetch(`${agentUrl}/api/ask`, { method: "POST", headers, body: JSON.stringify({ text: q, queue }) });
       const body = (await res.json()) as Reply;
+      if (res.status === 404) throw new Error("The agent server hasn't been updated with Ask QAgent yet. Redeploy it (npx wrangler deploy in the agent folder).");
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       setReply(body);
       setAsked(q);
