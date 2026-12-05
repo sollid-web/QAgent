@@ -81,7 +81,7 @@ export function AskBar() {
       setReply(body);
       setAsked(q);
       if (queue) {
-        if (body.queued) toast({ tone: "good", title: `Sent to the agent: ${body.invoice?.ref}`, detail: "It pays within a minute, inside the vault's rules" });
+        if (body.queued) toast({ tone: "good", title: `Sent to the agent: ${body.invoice?.ref}`, detail: "The agent starts on it right away, inside the vault's rules" });
         else toast({ tone: "bad", title: "Not sent", detail: "Check the admin token" });
       }
     } catch (e) {

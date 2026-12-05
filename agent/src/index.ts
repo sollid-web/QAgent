@@ -290,7 +290,9 @@ async function ask(env: Env, request: Request) {
         await log(env.DB, t, "READ", `Owner asked: pay ${inv.ref}`, `${formatUnits(inv.amount, 6)} tUSD8 to ${inv.payeeName} (${inv.payTo}) · "${text.slice(0, 120)}"`, queued);
       }
     }
-    return json(env, { intent, answer, warnings, invoice: { ...inv, amount: inv.amount.toString() }, check, queued });
+    const out = json(env, { intent, answer, warnings, invoice: { ...inv, amount: inv.amount.toString() }, check, queued });
+    if (queued) out.headers.set(TICK_NOW, "1");
+    return out;
   }
 
   return json(env, { intent, answer });
@@ -344,7 +346,9 @@ async function addInvoice(env: Env, request: Request) {
         (warnings.length ? ` · ⚠ ${warnings.join("; ")}` : ""),
       r.meta.last_row_id,
     );
-    return json(env, { id: r.meta.last_row_id, source, warnings, invoice: extracted }, 201);
+    const out = json(env, { id: r.meta.last_row_id, source, warnings, invoice: extracted }, 201);
+    out.headers.set(TICK_NOW, "1");
+    return out;
   } catch (e) {
     if (String(e).includes("UNIQUE")) return json(env, { error: `invoice ${extracted.ref} was already added` }, 409);
     throw e;
@@ -535,9 +539,17 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   return json(env, { error: "not found" }, 404);
 }
 
+/** Responses that queued a payment ask for a tick right away, instead of waiting up to a minute for cron. */
+const TICK_NOW = "x-qagent-tick-now";
+
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    return handle(request, env).catch((e) => json(env, { error: (e as Error).message }, 500));
+  async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+    const res = await handle(request, env).catch((e) => json(env, { error: (e as Error).message }, 500));
+    if (res.headers.get(TICK_NOW) && ctx) {
+      res.headers.delete(TICK_NOW);
+      ctx.waitUntil(runTick(env, "invoice").catch(() => undefined)); // the tick's lock keeps this from overlapping cron
+    }
+    return res;
   },
   async scheduled(_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }) {
     ctx.waitUntil(runTick(env, "cron"));
