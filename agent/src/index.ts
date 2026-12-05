@@ -20,7 +20,7 @@ import { createPublicClient, defineChain, formatUnits, getAddress, http, isAddre
 import { aiBaseUrl, invoiceRefHash, qagentVaultAbi, type ReaderOptions } from "@aevum-kit/aevum";
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
-import { ExtractError, extractInvoice, validate } from "./extract";
+import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
 import { localSigner, remoteSigner, type Signer } from "./signer";
 
 export interface Env {
@@ -141,16 +141,44 @@ async function vaultState(env: Env) {
   };
 }
 
+/**
+ * Public: read an invoice with the agent's own reader (the live AI when a key is set) and return
+ * what it found. Nothing is stored or paid. Rate-limited, so the AI key can't be run up.
+ */
+async function readOnly(env: Env, request: Request) {
+  const body = (await request.json().catch(() => ({}))) as { text?: unknown };
+  const text = typeof body.text === "string" ? body.text.slice(0, 3000) : "";
+  if (!text.trim()) return json(env, { error: "send { text }" }, 400);
+  const t = now();
+  const ip = request.headers.get("cf-connecting-ip") ?? "?";
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS reads (ip TEXT NOT NULL, ts INTEGER NOT NULL)").run();
+  const mine = await env.DB.prepare("SELECT COUNT(*) AS n FROM reads WHERE ip = ? AND ts > ?").bind(ip, t - 600).first<{ n: number }>();
+  const all = await env.DB.prepare("SELECT COUNT(*) AS n FROM reads WHERE ts > ?").bind(t - 3600).first<{ n: number }>();
+  const admin = env.ADMIN_TOKEN && request.headers.get("authorization") === `Bearer ${env.ADMIN_TOKEN}`;
+  if (!admin && ((mine?.n ?? 0) >= 15 || (all?.n ?? 0) >= 300)) return json(env, { error: "Too many reads; try again in a few minutes." }, 429);
+  await env.DB.prepare("INSERT INTO reads (ip, ts) VALUES (?, ?)").bind(ip, t).run();
+  await env.DB.prepare("DELETE FROM reads WHERE ts < ?").bind(t - 86400).run();
+  try {
+    const r = await extractInvoice(text, readerOptions(env));
+    return json(env, { source: r.source, warnings: r.warnings, invoice: { ...r.invoice, amount: r.invoice.amount.toString() } });
+  } catch (e) {
+    if (e instanceof ExtractError) return json(env, { error: e.message, warnings: redFlags(text) }, 422);
+    return json(env, { error: "The reader is unavailable right now." }, 503);
+  }
+}
+
 async function addInvoice(env: Env, request: Request) {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   let extracted;
   let source = "manual";
+  let warnings: string[] = [];
   const text = typeof body.text === "string" ? body.text : "";
   try {
     if (text) {
       const r = await extractInvoice(text, readerOptions(env));
       extracted = r.invoice;
       source = r.source;
+      warnings = r.warnings;
     } else {
       extracted = validate(body);
     }
@@ -183,10 +211,11 @@ async function addInvoice(env: Env, request: Request) {
       t,
       "READ",
       `Read invoice ${extracted.ref}${source === "ai" ? " with AI" : ""}`,
-      `${formatUnits(extracted.amount, 6)} tUSD8 to ${extracted.payeeName} (${extracted.payTo}), due ${new Date(dueAt * 1000).toISOString().slice(0, 10)}`,
+      `${formatUnits(extracted.amount, 6)} tUSD8 to ${extracted.payeeName} (${extracted.payTo}), due ${new Date(dueAt * 1000).toISOString().slice(0, 10)}` +
+        (warnings.length ? ` · ⚠ ${warnings.join("; ")}` : ""),
       r.meta.last_row_id,
     );
-    return json(env, { id: r.meta.last_row_id, source, invoice: extracted }, 201);
+    return json(env, { id: r.meta.last_row_id, source, warnings, invoice: extracted }, 201);
   } catch (e) {
     if (String(e).includes("UNIQUE")) return json(env, { error: `invoice ${extracted.ref} was already added` }, 409);
     throw e;
@@ -198,6 +227,8 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   const path = url.pathname;
   const method = request.method;
   if (method === "OPTIONS") return new Response(null, { headers: cors(env) });
+
+  if (path === "/api/read" && method === "POST") return readOnly(env, request);
 
   if (path === "/api/health" && method === "GET") {
     const out: Record<string, unknown> = { chainId: Number(env.CHAIN_ID), vault: env.VAULT_ADDRESS };

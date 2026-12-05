@@ -13,7 +13,8 @@
     "db:init": "wrangler d1 execute qagent --remote --file schema.sql",
     "db:init:local": "wrangler d1 execute qagent --local --file schema.sql",
     "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "attack": "tsx scripts/attack-ai.ts"
   },
   "dependencies": {
     "@aevum-kit/aevum": "workspace:*",
