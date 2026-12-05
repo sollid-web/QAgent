@@ -1,113 +1,62 @@
 import { NextResponse } from "next/server";
 import {
-  BaseError,
   createPublicClient,
   createWalletClient,
+  getAddress,
   http,
   isAddress,
   isHex,
   parseSignature,
   parseUnits,
+  recoverTypedDataAddress,
+  type Address,
   type Hex,
 } from "viem";
-import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
-import { aevumFork, checkoutAbi, isAnvilAccount, localAnvil, TUSD8_DECIMALS } from "@aevum-kit/aevum";
+import { checkoutAbi, checkoutTypedData, eip3009Abi, erc20Abi, links, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { defaultNetwork, networkByChainId, type Network } from "@/lib/env";
 import { explain } from "@/lib/errors";
 import { priceOf } from "@/lib/order";
+import {
+  claimInFlight,
+  countSent,
+  fail,
+  isDev,
+  isUint,
+  lacksGas,
+  nowSeconds,
+  overDailyLimit,
+  rateLimited,
+  readJson,
+  relayerAccount,
+  relayerOutOfGas,
+  releaseInFlight,
+  requestLimited,
+} from "@/lib/relayer";
 
 /**
  * The relayer behind "Gasless" checkout. The buyer only signs; this route submits
  * Checkout.payWithAuthorization and pays the gas from RELAYER_PRIVATE_KEY.
  *
  * Anyone on the internet can call this route, and every transaction it sends costs YOUR gas.
- * The rails, in the order they run:
- *  1. Only YOUR Checkout, only payWithAuthorization. It never forwards arbitrary calls.
- *  2. Only the price your app set for that order (priceOf). Dust payments to burn gas are refused.
- *  3. Not already paid, and not already being submitted.
- *  4. Simulated first, so a bad or expired signature costs nothing.
- *  5. Rate limits per IP and per payer, and a daily cap on transactions.
- *
- * The limits below live in this process's memory. That's fine for `next start` on one server.
- * On serverless (Vercel, Netlify…) every instance has its own copy and loses it on a cold start:
- * move them to a shared store (Redis, Upstash, your database) before you rely on them.
+ * The rails, in the order they run (cheap checks first, nothing is sent until all pass):
+ *  1. Rate limits per IP (and across all relayer routes), and a body size limit.
+ *  2. Only YOUR Checkout, only payWithAuthorization. It never forwards arbitrary calls.
+ *  3. Only the price your app set for that order (priceOf). Dust payments to burn gas are refused.
+ *  4. The signature window: already valid, not about to expire, at most an hour long.
+ *  5. Per-payer limit, and the order isn't already paid or being submitted.
+ *  6. The signature recovers to `from` (checked here, offline: a forged one costs one RPC read).
+ *  7. `from` holds enough tUSD8, and its authorization hasn't been used.
+ *  8. The relayer's daily cap and its own tQDAY balance.
+ *  9. Simulated, then sent.
+ * See web/src/lib/relayer.ts for where the limits live.
  */
 export const runtime = "nodejs";
 
-const MAX_WINDOW_SECONDS = 3600n;
+const MAX_WINDOW_SECONDS = 3600;
+/** Leave this long for the transaction to land before the signature expires. */
+const MIN_TIME_LEFT_SECONDS = 30;
 const PER_IP_PER_MINUTE = 10;
 const PER_PAYER_PER_MINUTE = 3;
-const DAILY_TX_LIMIT = Number(process.env.RELAYER_DAILY_TX_LIMIT ?? 500);
-const IN_FLIGHT_MS = 120_000;
-const LOCAL_CHAINS = new Set<number>([localAnvil.id, aevumFork.id]);
-const isDev = process.env.NODE_ENV !== "production";
-
-// One account for the whole process, so viem's nonce manager can hand out nonces to
-// concurrent requests without two transactions colliding.
-let cachedAccount: PrivateKeyAccount | null | undefined;
-function relayer(): PrivateKeyAccount | undefined {
-  if (cachedAccount !== undefined) return cachedAccount ?? undefined;
-  const raw = process.env.RELAYER_PRIVATE_KEY?.trim();
-  const key = (raw?.startsWith("0x") ? raw : `0x${raw ?? ""}`) as Hex;
-  cachedAccount = raw && isHex(key) && key.length === 66 ? privateKeyToAccount(key, { nonceManager }) : null;
-  return cachedAccount ?? undefined;
-}
-
-/** anvil's default keys are public. On a real network, bots would empty that relayer in seconds. */
-function usable(account: PrivateKeyAccount | undefined, net: Network): PrivateKeyAccount | undefined {
-  if (!account) return undefined;
-  if (isAnvilAccount(account.address) && !LOCAL_CHAINS.has(net.chain.id)) return undefined;
-  return account;
-}
-
-// ---- in-memory limits (see the note at the top) ----
-const hits = new Map<string, number[]>();
-function limited(bucket: string, max: number): boolean {
-  const now = Date.now();
-  const recent = (hits.get(bucket) ?? []).filter((t) => now - t < 60_000);
-  recent.push(now);
-  hits.set(bucket, recent);
-  if (hits.size > 10_000) {
-    for (const [k, times] of hits) if (times.every((t) => now - t >= 60_000)) hits.delete(k);
-  }
-  return recent.length > max;
-}
-
-let day = "";
-let sentToday = 0;
-function overDailyLimit(): boolean {
-  const today = new Date().toISOString().slice(0, 10);
-  if (today !== day) {
-    day = today;
-    sentToday = 0;
-  }
-  return sentToday >= DAILY_TX_LIMIT;
-}
-
-const inFlight = new Map<string, number>();
-function claimInFlight(key: string): boolean {
-  const now = Date.now();
-  for (const [k, t] of inFlight) if (now - t > IN_FLIGHT_MS) inFlight.delete(k);
-  if (inFlight.has(key)) return false;
-  inFlight.set(key, now);
-  return true;
-}
-
-/**
- * The caller's IP. Clients can write any X-Forwarded-For they like, so never trust its first entry.
- * Set TRUSTED_IP_HEADER to the header your host sets itself (Vercel: x-vercel-forwarded-for,
- * Cloudflare: cf-connecting-ip). Otherwise this takes the entry your own proxy appended last.
- */
-function clientIp(req: Request): string {
-  const trusted = process.env.TRUSTED_IP_HEADER?.trim().toLowerCase();
-  if (trusted) return req.headers.get(trusted)?.split(",")[0]?.trim() || "unknown";
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",").at(-1)?.trim() || "unknown";
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
-}
-
-const isUint = (v: unknown): v is string => typeof v === "string" && /^\d{1,78}$/.test(v);
-const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 /** The configured network a request is for. No chainId means the default network. */
 function networkFor(chainId: unknown): Network | undefined {
@@ -115,27 +64,26 @@ function networkFor(chainId: unknown): Network | undefined {
   return networkByChainId(Number(chainId));
 }
 
+/** Checkout.token() per checkout: it is immutable, so read it once. */
+const tokenOf = new Map<string, Address>();
+
 /** GET /api/relay?chainId=… tells the app whether gasless mode is available on that network. */
 export async function GET(req: Request) {
   const net = networkFor(new URL(req.url).searchParams.get("chainId"));
-  const account = net ? usable(relayer(), net) : undefined;
+  const account = net ? relayerAccount(net.chain.id) : undefined;
   return NextResponse.json({ enabled: Boolean(account && net?.checkout), relayer: account?.address ?? null });
 }
 
 export async function POST(req: Request) {
-  if (limited(`ip:${clientIp(req)}`, PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute.", 429);
-
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
-    return fail("Invalid JSON.");
-  }
+  const limitedMsg = requestLimited(req, "relay", PER_IP_PER_MINUTE);
+  if (limitedMsg) return fail(limitedMsg, 429);
+  const body = await readJson(req, 4096);
+  if (body instanceof NextResponse) return body;
 
   // Only networks the app is configured for, and only their Checkout.
   const net = networkFor(body.chainId);
   if (!net) return fail("This network isn't enabled in the app.");
-  const account = usable(relayer(), net);
+  const account = relayerAccount(net.chain.id);
   const checkoutAddress = net.checkout;
   if (!account || !checkoutAddress) {
     // Which settings are missing is useful while you build, and nobody else's business once deployed.
@@ -147,19 +95,25 @@ export async function POST(req: Request) {
     );
   }
 
-  const { orderId, from, amount, validAfter, validBefore, signature } = body;
+  const { orderId, from: rawFrom, amount, validAfter, validBefore, signature } = body;
   if (
     !(typeof orderId === "string" && isHex(orderId) && orderId.length === 66) ||
-    !(typeof from === "string" && isAddress(from)) ||
+    !(typeof rawFrom === "string" && isAddress(rawFrom)) ||
     !isUint(amount) || !isUint(validAfter) || !isUint(validBefore) ||
-    !(typeof signature === "string" && isHex(signature))
+    !(typeof signature === "string" && isHex(signature) && signature.length <= 2 + 65 * 2)
   ) {
     return fail("Malformed payment request.");
   }
-  if (BigInt(amount) !== parseUnits(priceOf(orderId), TUSD8_DECIMALS)) return fail("The amount doesn't match this order's price.");
-  const now = BigInt(Math.floor(Date.now() / 1000));
-  if (BigInt(validBefore) > now + MAX_WINDOW_SECONDS) return fail("Signature window is too long (max 1 hour).");
-  if (limited(`payer:${from.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many payments from this address. Wait a minute.", 429);
+  const from = getAddress(rawFrom);
+  const value = BigInt(amount);
+  if (value !== parseUnits(priceOf(orderId), TUSD8_DECIMALS)) return fail("The amount doesn't match this order's price.");
+
+  // tUSD8 accepts it only while validAfter < block.timestamp < validBefore.
+  const now = BigInt(nowSeconds());
+  if (BigInt(validAfter) >= now) return fail("This signature isn't valid yet. Check your device's clock and sign again.");
+  if (BigInt(validBefore) <= now + BigInt(MIN_TIME_LEFT_SECONDS)) return fail("Your signature expired before it reached the relayer. Nothing was charged. Sign again.");
+  if (BigInt(validBefore) > now + BigInt(MAX_WINDOW_SECONDS)) return fail("Signature window is too long (max 1 hour).");
+  if (rateLimited(`relay:payer:${from.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many payments from this address. Wait a minute.", 429);
 
   let v: bigint | undefined, r: Hex, s: Hex, yParity: number | undefined;
   try {
@@ -173,36 +127,70 @@ export async function POST(req: Request) {
   const client = createPublicClient({ chain: net.chain, transport });
   const wallet = createWalletClient({ account, chain: net.chain, transport });
 
-  const flightKey = `${net.chain.id}:${orderId.toLowerCase()}`;
+  const flightKey = `relay:${net.chain.id}:${orderId.toLowerCase()}`;
   if (!claimInFlight(flightKey)) return fail("This order is already being submitted.", 409);
+  const refuse = (error: string, status = 400) => {
+    releaseInFlight(flightKey);
+    return fail(error, status);
+  };
   try {
-    if (await client.readContract({ address: checkoutAddress, abi: checkoutAbi, functionName: "isPaid", args: [orderId] })) {
-      inFlight.delete(flightKey);
-      return fail("This order is already paid. Start a new order.", 409);
+    const cacheKey = `${net.chain.id}:${checkoutAddress}`;
+    const [paid, nonce, token] = await Promise.all([
+      client.readContract({ address: checkoutAddress, abi: checkoutAbi, functionName: "isPaid", args: [orderId] }),
+      client.readContract({ address: checkoutAddress, abi: checkoutAbi, functionName: "authorizationNonce", args: [orderId] }),
+      tokenOf.get(cacheKey) ?? client.readContract({ address: checkoutAddress, abi: checkoutAbi, functionName: "token" }),
+    ]);
+    tokenOf.set(cacheKey, token);
+    if (paid) return refuse("This order is already paid. Start a new order.", 409);
+
+    // The exact message tUSD8 will check: ReceiveWithAuthorization to the Checkout, with the order's nonce.
+    let signer: Address;
+    try {
+      signer = await recoverTypedDataAddress({
+        ...checkoutTypedData(net.chain.id, token, {
+          from,
+          to: checkoutAddress,
+          value,
+          validAfter: BigInt(validAfter),
+          validBefore: BigInt(validBefore),
+          nonce,
+        }),
+        signature,
+      });
+    } catch {
+      return refuse("Invalid signature.");
     }
-    if (overDailyLimit()) {
-      inFlight.delete(flightKey);
-      return fail("The relayer reached its daily limit. Use Standard mode.", 503);
-    }
+    if (signer !== from) return refuse("The signature doesn't match this order or amount. Sign again.");
+
+    const [balance, used] = await Promise.all([
+      client.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [from] }),
+      client.readContract({ address: token, abi: eip3009Abi, functionName: "authorizationState", args: [from, nonce] }),
+    ]);
+    if (balance < value) return refuse(`Not enough tUSD8 in your wallet for this order. Get test tUSD8 from ${links.faucetWeb}`);
+    if (used) return refuse("This signature was already used. Sign again.", 409);
+
+    if (overDailyLimit()) return refuse("The relayer reached its daily limit. Use Standard mode.", 503);
 
     const call = {
       account,
       address: checkoutAddress,
       abi: checkoutAbi,
       functionName: "payWithAuthorization",
-      args: [orderId, from, BigInt(amount), BigInt(validAfter), BigInt(validBefore), vNum, r, s],
+      args: [orderId, from, value, BigInt(validAfter), BigInt(validBefore), vNum, r, s],
     } as const;
     await client.simulateContract(call);
-    const hash = await wallet.writeContract({ ...call, type: "legacy" });
-    sentToday++;
+    const gas = await client.estimateContractGas(call);
+    const noGas = await lacksGas(client, account, gas);
+    if (noGas) return refuse("The relayer is out of gas. Use Standard mode for now.", 503);
+
+    const hash = await wallet.writeContract({ ...call, gas: (gas * 12n) / 10n, type: "legacy" });
+    countSent();
     return NextResponse.json({ hash });
   } catch (e) {
-    inFlight.delete(flightKey);
-    // Out of gas here means the RELAYER is out of gas, not the buyer.
-    if (e instanceof BaseError && /insufficient funds/i.test(e.message)) {
+    if (relayerOutOfGas(e)) {
       console.error("[relay] relayer is out of gas", account.address);
-      return fail("The relayer is out of gas. Use Standard mode for now.", 503);
+      return refuse("The relayer is out of gas. Use Standard mode for now.", 503);
     }
-    return fail(explain(e));
+    return refuse(explain(e));
   }
 }

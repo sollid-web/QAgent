@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { useReadContracts } from "wagmi";
 import { agentUrl } from "@/lib/env";
 import { short } from "@/lib/order";
+import { ErrorNote } from "@/components/ErrorNote";
 import {
   ago,
   fmt,
@@ -101,7 +102,7 @@ export default function Dashboard() {
             ) : (
               <p className="faint">Connect the owner wallet ({v.owner ? short(v.owner) : "…"}) to pause or approve.</p>
             )}
-            {act.error && <p className="err">{act.error}</p>}
+            <ErrorNote error={act.error} action={act.errorAction} />
           </div>
           <Policy policy={v.policy} />
         </div>
@@ -235,7 +236,7 @@ function Approvals({ count, isOwner }: { count: bigint | undefined; isOwner: boo
           ))}
         </div>
       )}
-      {act.error && <p className="err">{act.error}</p>}
+      <ErrorNote error={act.error} action={act.errorAction} />
     </div>
   );
 }

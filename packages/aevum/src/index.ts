@@ -5,6 +5,7 @@ export * from "./logs";
 export * from "./anvil";
 export * from "./qagent";
 export * from "./voucher";
+export * from "./payment";
 export * from "./keystore";
 export * from "./invoice";
 export * from "./passkey";

@@ -65,11 +65,15 @@ CREATE TABLE IF NOT EXISTS line_targets (
 );
 
 -- Voucher redemptions seen on-chain, for burst alerts and the evidence bundle.
-CREATE TABLE IF NOT EXISTS redemptions (
-  tx_hash TEXT PRIMARY KEY,
+-- Keyed by voucher, not transaction: one redeemBatch transaction settles many vouchers.
+-- (Replaces the old `redemptions` table, which was keyed by tx_hash.)
+CREATE TABLE IF NOT EXISTS voucher_redemptions (
   merchant TEXT NOT NULL,
+  voucher_id TEXT NOT NULL,
+  tx_hash TEXT NOT NULL,
   line_id INTEGER NOT NULL,
   amount TEXT NOT NULL,
-  ts INTEGER NOT NULL
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (merchant, voucher_id)
 );
-CREATE INDEX IF NOT EXISTS redemptions_ts ON redemptions (ts DESC);
+CREATE INDEX IF NOT EXISTS voucher_redemptions_ts ON voucher_redemptions (ts DESC);

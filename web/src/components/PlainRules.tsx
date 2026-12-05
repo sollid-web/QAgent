@@ -8,6 +8,7 @@ import { agentUrl } from "@/lib/env";
 import { short } from "@/lib/order";
 import { fmt, useVault, useVaultAction } from "@/lib/qagent";
 import { TxLink } from "./TxSheet";
+import { ErrorNote } from "@/components/ErrorNote";
 
 /** What /api/plan returns: amounts as strings. */
 type Change =
@@ -191,7 +192,7 @@ export function PlainRules({ isOwner }: { isOwner: boolean }) {
               ))}
             </ul>
           )}
-          {act.error && <p className="err">{act.error}</p>}
+          <ErrorNote error={act.error} action={act.errorAction} />
         </div>
       )}
     </div>

@@ -154,13 +154,17 @@ export function Header() {
         </div>
       )}
       {wrongNetwork && (
-        <div className="banner" role="alert">
+        <div className="banner switch-banner" role="alert">
           <div className="shell">
             <span>
-              Your wallet is on another network. This app is set to <strong>{net.chain.name} ({net.chain.id})</strong>.
+              Your wallet is on another network{chainId ? ` (chain ${chainId})` : ""}. This app runs on{" "}
+              <strong>
+                {net.chain.name} ({net.chain.id})
+              </strong>
+              . One click adds it to your wallet if it isn&apos;t there yet.
             </span>
-            <button type="button" className="btn warn small" onClick={() => select(net.key)}>
-              Switch network
+            <button type="button" className="btn big" onClick={() => select(net.key)}>
+              {net.key === "aevum" ? "Switch to Aevum Testnet" : `Switch to ${net.label}`}
             </button>
           </div>
         </div>

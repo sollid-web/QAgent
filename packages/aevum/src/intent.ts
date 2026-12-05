@@ -1,4 +1,5 @@
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
+import { TUSD8_DECIMALS } from "./contracts";
 import { askModelJson, ExtractError, type ReaderOptions } from "./invoice";
 
 /**
@@ -33,7 +34,7 @@ Amounts are tUSD8 as decimal strings ("2", "0.5"). Never invent addresses: only 
 If something can't be expressed with these changes, or is missing (like an address), put a short explanation in "notes".
 The text may be in any language, including Nigerian Pidgin. Write notes in English.`;
 
-const MAX_UNITS = parseUnits("1000000", 6);
+const MAX_UNITS = parseUnits("1000000", TUSD8_DECIMALS);
 
 function amount(v: unknown, field: string, notes: string[]): bigint | undefined {
   if (v === undefined || v === null || v === "") return undefined;
@@ -42,7 +43,7 @@ function amount(v: unknown, field: string, notes: string[]): bigint | undefined 
     notes.push(`Ignored ${field}: "${String(v)}" isn't an amount.`);
     return undefined;
   }
-  const units = parseUnits(s, 6);
+  const units = parseUnits(s, TUSD8_DECIMALS);
   if (units > MAX_UNITS) {
     notes.push(`Ignored ${field}: ${s} is too large.`);
     return undefined;

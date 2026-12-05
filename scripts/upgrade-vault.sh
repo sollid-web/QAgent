@@ -39,6 +39,10 @@ printf '%s' "$PW" > "$PWFILE"; unset PW
 TOKEN="$(cast call "$OLD" "token()(address)" --rpc-url "$RPC")"
 ME="$(cast wallet address --keystore "$KEYSTORE" --password-file "$PWFILE")"
 
+# tUSD8 has 6 decimals (TUSD8_DECIMALS in packages/aevum/src/contracts.ts).
+DEC=6
+units() { awk -v u="$1" -v d="$DEC" 'BEGIN{printf "%.2f", u / (10 ^ d)}'; }
+
 call() { cast call "$@" --rpc-url "$RPC"; }
 send() {
   local label="$1"; shift
@@ -64,13 +68,13 @@ echo
 echo "2. Moving free tUSD8 from the old vault"
 free="$(call "$OLD" "free()(uint256)" | awk '{print $1}')"
 if [ "$free" != "0" ]; then
-  send "withdrew $(awk "BEGIN{printf \"%.2f\", $free/1e6}") tUSD8 from the old vault" "$OLD" "withdraw(address,uint256)" "$ME" "$free"
+  send "withdrew $(units "$free") tUSD8 from the old vault" "$OLD" "withdraw(address,uint256)" "$ME" "$free"
 fi
 mine="$(call "$TOKEN" "balanceOf(address)(uint256)" "$ME" | awk '{print $1}')"
 if [ "$mine" != "0" ]; then
-  send "deposited $(awk "BEGIN{printf \"%.2f\", $mine/1e6}") tUSD8 into the new vault" "$TOKEN" "transfer(address,uint256)" "$NEW" "$mine"
+  send "deposited $(units "$mine") tUSD8 into the new vault" "$TOKEN" "transfer(address,uint256)" "$NEW" "$mine"
 fi
-echo "  · still on old lines: $(awk "BEGIN{printf \"%.2f\", $(call "$OLD" "reserved()(uint256)" | awk '{print $1}')/1e6}") tUSD8 (comes back when they end)"
+echo "  · still on old lines: $(units "$(call "$OLD" "reserved()(uint256)" | awk '{print $1}')") tUSD8 (comes back when they end)"
 
 echo
 echo "3. Registering the supplier"
@@ -82,6 +86,8 @@ echo "4. Pointing the Workers at the new vault"
 if [ -n "${SKIP_WORKERS:-}" ]; then echo "  · skipped (SKIP_WORKERS)"; else (
   pnpm install --silent >/dev/null 2>&1 || true   # new dependencies since your last pull
   cd agent
+  # Every statement is CREATE … IF NOT EXISTS: adds tables new since the last deploy, keeps data.
+  npx wrangler d1 execute qagent --remote --file schema.sql >/dev/null && echo "  ✓ database schema up to date"
   npx wrangler d1 execute qagent --remote --command "DELETE FROM line_targets" >/dev/null && echo "  ✓ old line targets cleared"
   npx wrangler deploy -c wrangler.signer.toml --var "VAULT_ADDRESS:$NEW" >/dev/null && echo "  ✓ signer deployed"
   npx wrangler deploy --var "VAULT_ADDRESS:$NEW" >/dev/null && echo "  ✓ agent deployed"

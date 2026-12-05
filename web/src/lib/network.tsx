@@ -1,11 +1,50 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { aevumTestnet } from "@aevum-kit/aevum";
+import { numberToHex, type Chain, type EIP1193Provider } from "viem";
 import { useAccount, useSwitchChain } from "wagmi";
 import { defaultNetwork, networkByChainId, networkByKey, type Network, type NetworkKey } from "./env";
 import { explain } from "./errors";
 
 const STORAGE_KEY = "aevum-kit:network";
+/** Set once the app has asked this session's wallet to switch by itself, so it never nags twice. */
+const AUTO_PROMPTED = "aevum-kit:auto-switch-prompted";
+
+/** The wallet_addEthereumChain parameters for `chain` (EIP-3085). Aevum: 0xabe5 = 44005, tQDAY, 18 decimals. */
+export function addChainParams(chain: Chain) {
+  return {
+    chainId: numberToHex(chain.id),
+    chainName: chain.name,
+    nativeCurrency: chain.nativeCurrency,
+    rpcUrls: [...chain.rpcUrls.default.http],
+    ...(chain.blockExplorers ? { blockExplorerUrls: [chain.blockExplorers.default.url] } : {}),
+  };
+}
+
+/** The wallet doesn't know the chain yet (EIP-3326: 4902). Some wallets wrap the code or only say it. */
+function unknownChain(e: unknown): boolean {
+  const x = e as { code?: number; data?: { originalError?: { code?: number } }; message?: string } | undefined;
+  return x?.code === 4902 || x?.data?.originalError?.code === 4902 || /unrecognized chain|not been added|unknown chain|4902/i.test(x?.message ?? "");
+}
+
+/**
+ * Switch the wallet to `chain`, adding it first if the wallet has never seen it
+ * (wallet_switchEthereumChain, then wallet_addEthereumChain on 4902).
+ */
+export async function addOrSwitchChain(provider: EIP1193Provider, chain: Chain): Promise<void> {
+  try {
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: numberToHex(chain.id) }] });
+  } catch (e) {
+    if (!unknownChain(e)) throw e;
+    await provider.request({ method: "wallet_addEthereumChain", params: [addChainParams(chain)] } as never);
+    // Most wallets switch after adding; ask again for the ones that don't.
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: numberToHex(chain.id) }] }).catch(() => undefined);
+  }
+}
+
+/** One click to QDay Aevum testnet (chain 44005, https://rpc-test.qday.info). */
+export const addOrSwitchAevum = (provider: EIP1193Provider) => addOrSwitchChain(provider, aevumTestnet);
 
 interface NetworkState {
   /** The network every page reads from and sends to. */
@@ -36,7 +75,7 @@ function remember(key: NetworkKey) {
  * the wallet has actually switched. That way the app never reads one chain while the wallet signs on another.
  */
 export function NetworkProvider({ children }: { children: ReactNode }) {
-  const { chainId, isConnected } = useAccount();
+  const { chainId, isConnected, connector } = useAccount();
   const { switchChainAsync } = useSwitchChain();
   const [key, setKey] = useState<NetworkKey>(defaultNetwork.key);
   const [switchingTo, setSwitchingTo] = useState<Network | null>(null);
@@ -72,8 +111,11 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
       }
       setSwitchingTo(target);
       try {
-        // Adds the network to the wallet first if it doesn't know it yet.
-        await switchChainAsync({ chainId: target.chain.id });
+        // Ask the wallet directly, so a wallet that has never seen the chain gets
+        // wallet_addEthereumChain. Fall back to wagmi (e.g. WalletConnect sessions).
+        const provider = (await connector?.getProvider?.().catch(() => undefined)) as EIP1193Provider | undefined;
+        if (provider?.request) await addOrSwitchChain(provider, target.chain);
+        else await switchChainAsync({ chainId: target.chain.id });
       } catch (e) {
         console.error("[network] switch failed", target.chain.id, e);
         setSwitchError(`Couldn't switch to ${target.label}: ${explain(e)}`);
@@ -81,8 +123,21 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
         setSwitchingTo(null);
       }
     },
-    [chainId, isConnected, switchChainAsync],
+    [chainId, isConnected, connector, switchChainAsync],
   );
+
+  // A wallet that connects on a chain this app doesn't use: offer the switch once per session.
+  useEffect(() => {
+    if (!isConnected || chainId === undefined || networkByChainId(chainId)) return;
+    try {
+      if (sessionStorage.getItem(AUTO_PROMPTED)) return;
+      sessionStorage.setItem(AUTO_PROMPTED, "1");
+    } catch {
+      return; // no session storage: never auto-prompt, the banner button still works
+    }
+    void select(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isConnected, chainId]);
 
   const net = networkByKey(key) ?? defaultNetwork;
   return (

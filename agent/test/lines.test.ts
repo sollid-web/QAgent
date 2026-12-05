@@ -29,7 +29,7 @@ describe("agent as line manager, against a local chain", () => {
   const logs = async () => (await (await handle(new Request("http://agent/api/log?limit=200"), env)).json()) as { kind: string; title: string; detail: string }[];
   const redeem = async (amount: bigint) => {
     const l = await line(station);
-    const v = await signVoucher(rider, { chainId: 31337, vault, merchant: station, amount, lineId: Number(l.id) });
+    const v = await signVoucher(rider, { chainId: 31337, vault, merchant: station, amount, lineId: Number(l.id), validBefore: Number(l.expiresAt) });
     const hash = await c.wallet(KEYS.agent).writeContract({ address: vault, abi: qagentVaultAbi, functionName: "redeem", args: redeemArgs(v) });
     await c.public.waitForTransactionReceipt({ hash });
   };

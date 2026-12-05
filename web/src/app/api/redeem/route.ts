@@ -1,67 +1,60 @@
 import { NextResponse } from "next/server";
-import { BaseError, createPublicClient, createWalletClient, formatEther, http, isHex, type Hex } from "viem";
-import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { createPublicClient, createWalletClient, formatEther, formatUnits, getAddress, http, type Address, type Hex } from "viem";
 import {
-  aevumFork,
   aevumTestnet,
   decodeVoucher,
-  isAnvilAccount,
-  localAnvil,
   qagentVaultAbi,
   redeemArgs,
+  redeemBatchArgs,
+  TUSD8_DECIMALS,
+  verifyPasskeyVoucher,
+  voucherSigner,
   VoucherFormatError,
+  type Voucher,
 } from "@aevum-kit/aevum";
-import { networkByChainId } from "@/lib/env";
+import { networkByChainId, type Network } from "@/lib/env";
 import { explain } from "@/lib/errors";
+import {
+  claimInFlight,
+  countSent,
+  fail,
+  lacksGas,
+  nowSeconds,
+  overDailyLimit,
+  readJson,
+  relayerAccount,
+  relayerOutOfGas,
+  releaseInFlight,
+  requestLimited,
+} from "@/lib/relayer";
 
 /**
- * Redeems a QAgent voucher and pays the gas, so a merchant needs no tQDAY.
+ * Redeems QAgent vouchers and pays the gas, so a merchant needs no tQDAY.
  *
- * Safe to expose: QAgentVault.redeem() always pays the voucher's own merchant, so the worst a caller
- * can do is make this relayer submit a valid voucher early. Rails: only configured vaults, only
- * redeem(), simulated first (bad vouchers cost nothing), per-IP rate limit and a daily cap.
- * Limits live in memory; see the note in ../relay/route.ts.
+ *   POST { code }     one voucher → { hash } | { already: true } | { error }
+ *   POST { codes }    a queue (up to 20) → { hash?, results: [{ voucherId, status, reason? }] }
+ *                     settled in one QAgentVault.redeemBatch transaction.
+ *
+ * Safe to expose: the vault always pays a voucher's own merchant, so the worst a caller can do is
+ * make this relayer submit a valid voucher early. Every voucher is checked here first, against the
+ * live line, so the relayer never pays gas for one the vault would refuse:
+ *   format · this app's vault · its validity window · the line is open, the same line, not ended ·
+ *   signed by the line's rider (key or passkey) · not redeemed yet · fits in what is left.
+ * Then rate limits, the daily cap, the relayer's own gas, a simulation, and only then the send.
+ * Limits live in memory; see web/src/lib/relayer.ts.
  */
 export const runtime = "nodejs";
 
-const LOCAL_CHAINS = new Set<number>([localAnvil.id, aevumFork.id]);
 const PER_IP_PER_MINUTE = 20;
-const DAILY_TX_LIMIT = Number(process.env.RELAYER_DAILY_TX_LIMIT ?? 500);
+const MAX_BATCH = 20;
+/** Leave this long for the transaction to land before a voucher's window closes. */
+const MIN_TIME_LEFT_SECONDS = 60;
 
-let cached: PrivateKeyAccount | null | undefined;
-function relayer(chainId: number): PrivateKeyAccount | undefined {
-  if (cached === undefined) {
-    const raw = process.env.RELAYER_PRIVATE_KEY?.trim();
-    const key = (raw?.startsWith("0x") ? raw : `0x${raw ?? ""}`) as Hex;
-    cached = raw && isHex(key) && key.length === 66 ? privateKeyToAccount(key, { nonceManager }) : null;
-  }
-  if (!cached) return undefined;
-  if (isAnvilAccount(cached.address) && !LOCAL_CHAINS.has(chainId)) return undefined;
-  return cached;
-}
-
-const hits = new Map<string, number[]>();
-function limited(bucket: string, max: number) {
-  const now = Date.now();
-  const recent = (hits.get(bucket) ?? []).filter((t) => now - t < 60_000);
-  recent.push(now);
-  hits.set(bucket, recent);
-  return recent.length > max;
-}
-let day = "";
-let sent = 0;
-
-function clientIp(req: Request): string {
-  const trusted = process.env.TRUSTED_IP_HEADER?.trim().toLowerCase();
-  if (trusted) return req.headers.get(trusted)?.split(",")[0]?.trim() || "unknown";
-  return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
-}
-
-const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+type Result = { voucherId: Hex | null; merchant?: Address; amount?: string; status: "submitted" | "already" | "refused"; reason?: string };
 
 /** Who pays the gas, and how much is left: so the operator knows when to top it up. */
 export async function GET() {
-  const account = relayer(aevumTestnet.id);
+  const account = relayerAccount(aevumTestnet.id);
   if (!account) return NextResponse.json({ configured: false });
   try {
     const client = createPublicClient({ chain: aevumTestnet, transport: http() });
@@ -73,51 +66,177 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (limited(clientIp(req), PER_IP_PER_MINUTE)) return fail("Too many requests. Wait a minute.", 429);
-  let code: unknown;
-  try {
-    ({ code } = await req.json());
-  } catch {
-    return fail("Invalid JSON.");
-  }
-  if (typeof code !== "string" || code.length > 2000) return fail("Missing voucher code.");
+  const limitedMsg = requestLimited(req, "redeem", PER_IP_PER_MINUTE);
+  if (limitedMsg) return fail(limitedMsg, 429);
+  const body = await readJson(req);
+  if (body instanceof NextResponse) return body;
 
-  let voucher;
-  try {
-    voucher = decodeVoucher(code);
-  } catch (e) {
-    return fail(e instanceof VoucherFormatError ? e.message : "Unreadable voucher.");
-  }
-  const net = networkByChainId(voucher.chainId);
-  if (!net?.vault || net.vault.toLowerCase() !== voucher.vault.toLowerCase()) return fail("This voucher isn't for this app's vault.");
-  const account = relayer(net.chain.id);
-  if (!account) return fail("Redeeming through the app isn't available right now. Redeem from your own wallet.", 503);
+  const single = typeof body.code === "string";
+  const codes: unknown[] = single ? [body.code] : Array.isArray(body.codes) ? body.codes : [];
+  if (codes.length === 0) return fail("Missing voucher code.");
+  if (codes.length > MAX_BATCH) return fail(`At most ${MAX_BATCH} vouchers at a time.`);
 
-  const client = createPublicClient({ chain: net.chain, transport: http() });
-  const wallet = createWalletClient({ account, chain: net.chain, transport: http() });
-  try {
-    const used = await client.readContract({
-      address: net.vault,
-      abi: qagentVaultAbi,
-      functionName: "voucherUsed",
-      args: [voucher.merchant, voucher.voucherId],
-    });
-    if (used) return NextResponse.json({ already: true });
-
-    const today = new Date().toISOString().slice(0, 10);
-    if (today !== day) {
-      day = today;
-      sent = 0;
+  // 1. Decode, offline.
+  const results: Result[] = [];
+  const decoded: { v: Voucher; i: number }[] = [];
+  for (const code of codes) {
+    const i = results.length;
+    if (typeof code !== "string" || code.length > 2000) {
+      results.push({ voucherId: null, status: "refused", reason: "Missing voucher code." });
+      continue;
     }
-    if (sent >= DAILY_TX_LIMIT) return fail("The relayer reached its daily limit. Try tomorrow or use your own wallet.", 503);
+    try {
+      const v = decodeVoucher(code);
+      results.push({ voucherId: v.voucherId, merchant: v.merchant, amount: v.amount.toString(), status: "refused" });
+      decoded.push({ v, i });
+    } catch (e) {
+      results.push({ voucherId: null, status: "refused", reason: e instanceof VoucherFormatError ? e.message : "Unreadable voucher." });
+    }
+  }
+  const respond = (hash?: Hex) => {
+    if (!single) return NextResponse.json({ hash, results }, { status: hash || results.some((r) => r.status === "already") ? 200 : 400 });
+    const r = results[0];
+    if (r.status === "already") return NextResponse.json({ already: true });
+    if (r.status === "submitted") return NextResponse.json({ hash });
+    return fail(r.reason ?? "This voucher can't be redeemed.");
+  };
+  const refuse = (i: number, reason: string) => {
+    results[i] = { ...results[i], status: "refused", reason };
+  };
+  if (decoded.length === 0) return respond();
 
-    const call = { account, address: net.vault, abi: qagentVaultAbi, functionName: "redeem", args: redeemArgs(voucher) } as const;
-    await client.simulateContract(call);
-    const hash = await wallet.writeContract({ ...call, type: "legacy" });
-    sent++;
-    return NextResponse.json({ hash });
+  // One network and one vault per request.
+  const net: Network | undefined = networkByChainId(decoded[0].v.chainId);
+  for (const { v, i } of decoded) {
+    if (!net?.vault || v.chainId !== net.chain.id || v.vault.toLowerCase() !== net.vault.toLowerCase()) refuse(i, "This voucher isn't for this app's vault.");
+  }
+  const account = net ? relayerAccount(net.chain.id) : undefined;
+  if (!net?.vault || !account) {
+    if (!account && net?.vault) return fail("Redeeming through the app isn't available right now. Redeem from your own wallet.", 503);
+    return respond();
+  }
+  const vault = net.vault;
+
+  // 2. Each voucher's own window, offline.
+  const now = nowSeconds();
+  let candidates = decoded.filter(({ i }) => results[i].reason === undefined);
+  for (const { v, i } of candidates) {
+    if (v.amount <= 0n) refuse(i, "The amount is zero.");
+    else if (now <= v.validAfter) refuse(i, "This voucher isn't valid yet. Try again later.");
+    else if (now >= v.validBefore) refuse(i, "This voucher expired before it was redeemed. Ask the rider for a new one.");
+    else if (now >= v.validBefore - MIN_TIME_LEFT_SECONDS) refuse(i, "This voucher expires in under a minute, too soon to settle safely.");
+  }
+
+  // 3. Against the live line.
+  const client = createPublicClient({ chain: net.chain, transport: http() });
+  candidates = candidates.filter(({ i }) => results[i].reason === undefined);
+  const merchants = [...new Set(candidates.map(({ v }) => getAddress(v.merchant)))];
+  let lines: Map<Address, { issuer: Address; expiresAt: bigint; limit: bigint; redeemed: bigint; id: bigint; passkey?: { x: Hex; y: Hex } }>;
+  let used: boolean[];
+  try {
+    lines = new Map(
+      await Promise.all(
+        merchants.map(async (m) => {
+          const [issuer, expiresAt, limit, redeemed, id] = await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "lines", args: [m] });
+          const [x, y] = await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "passkeys", args: [issuer] });
+          const passkey = BigInt(x) !== 0n ? { x, y } : undefined;
+          return [m, { issuer, expiresAt, limit, redeemed, id, passkey }] as const;
+        }),
+      ),
+    );
+    used = await Promise.all(
+      candidates.map(({ v }) => client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "voucherUsed", args: [v.merchant, v.voucherId] })),
+    );
   } catch (e) {
-    if (e instanceof BaseError && /insufficient funds/i.test(e.message)) return fail("The relayer is out of gas.", 503);
+    return fail(`Couldn't read the vault: ${explain(e)}`, 502);
+  }
+
+  const seen = new Set<string>();
+  const pendingOnLine = new Map<Address, bigint>();
+  const locks: string[] = [];
+  const toSend: Voucher[] = [];
+  const sendIdx: number[] = [];
+  for (const [k, { v, i }] of candidates.entries()) {
+    const m = getAddress(v.merchant);
+    const line = lines.get(m)!;
+    const key = `redeem:${net.chain.id}:${m}:${v.voucherId.toLowerCase()}`;
+    if (used[k]) {
+      results[i] = { ...results[i], status: "already" };
+      continue;
+    }
+    if (seen.has(key)) {
+      refuse(i, "The same voucher is in this request twice.");
+      continue;
+    }
+    seen.add(key);
+    if (line.limit === 0n) {
+      refuse(i, "This merchant has no open line.");
+      continue;
+    }
+    if (BigInt(v.lineId) !== line.id) {
+      refuse(i, "This voucher is for an older or newer credit line, so it can't be redeemed on this one.");
+      continue;
+    }
+    if (BigInt(now) > line.expiresAt) {
+      refuse(i, "This line has ended, so vouchers on it can no longer be redeemed.");
+      continue;
+    }
+    let signedByRider = false;
+    if (line.passkey) signedByRider = verifyPasskeyVoucher(v, line.passkey);
+    else {
+      try {
+        signedByRider = (await voucherSigner(v)) === getAddress(line.issuer);
+      } catch {
+        signedByRider = false;
+      }
+    }
+    if (!signedByRider) {
+      refuse(i, "This voucher wasn't signed by the rider for this line.");
+      continue;
+    }
+    const pending = pendingOnLine.get(m) ?? 0n;
+    if (line.redeemed + pending + v.amount > line.limit) {
+      refuse(i, `Not enough left on the line: ${formatUnits(line.limit - line.redeemed - pending, TUSD8_DECIMALS)} tUSD8 available.`);
+      continue;
+    }
+    if (!claimInFlight(key)) {
+      refuse(i, "This voucher is already being redeemed.");
+      continue;
+    }
+    locks.push(key);
+    pendingOnLine.set(m, pending + v.amount);
+    toSend.push(v);
+    sendIdx.push(i);
+  }
+  if (toSend.length === 0) return respond();
+
+  // 4. Daily cap, simulation, the relayer's gas, then send.
+  const release = () => releaseInFlight(locks);
+  if (overDailyLimit()) {
+    release();
+    return fail("The relayer reached its daily limit. Try tomorrow or redeem from your own wallet.", 503);
+  }
+  const call =
+    toSend.length === 1
+      ? ({ account, address: vault, abi: qagentVaultAbi, functionName: "redeem", args: redeemArgs(toSend[0]) } as const)
+      : ({ account, address: vault, abi: qagentVaultAbi, functionName: "redeemBatch", args: redeemBatchArgs(toSend) } as const);
+  try {
+    await client.simulateContract(call as never);
+    const gas = await client.estimateContractGas(call as never);
+    const noGas = await lacksGas(client, account, gas);
+    if (noGas) {
+      release();
+      return fail(noGas, 503);
+    }
+    const wallet = createWalletClient({ account, chain: net.chain, transport: http() });
+    const hash = await wallet.writeContract({ ...(call as object), gas: (gas * 12n) / 10n, type: "legacy" } as never);
+    countSent();
+    for (const i of sendIdx) results[i] = { ...results[i], status: "submitted" };
+    // The locks stay until they time out: the transaction is on its way.
+    return respond(hash);
+  } catch (e) {
+    release();
+    if (relayerOutOfGas(e)) return fail("The relayer is out of gas.", 503);
     return fail(explain(e));
   }
 }

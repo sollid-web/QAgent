@@ -1,15 +1,17 @@
 "use client";
 
-import { getLogsChunked, qagentVaultAbi } from "@aevum-kit/aevum";
+import { getLogsChunked, qagentVaultAbi, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatUnits, getAbiItem, parseUnits, type Abi, type Address, type PublicClient } from "viem";
 import { useAccount, usePublicClient, useReadContracts, useWriteContract } from "wagmi";
 import { agentUrl } from "./env";
-import { explain } from "./errors";
+import { toast } from "@/components/Toasts";
+import { explainAction, type ExplainedError } from "./errors";
 import { useNetwork } from "./network";
 
-export const DECIMALS = 6;
+/** tUSD8 has 6 decimals (never 18). */
+export const DECIMALS = TUSD8_DECIMALS;
 export const fmt = (units: bigint | undefined, digits = 2) =>
   units === undefined ? "—" : Number(formatUnits(units, DECIMALS)).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: 6 });
 export const toUnits = (s: string) => parseUnits(s.trim() || "0", DECIMALS);
@@ -73,6 +75,25 @@ export function useIsOwner(owner: Address | undefined) {
   return Boolean(owner && address && chainId === net.chain.id && owner.toLowerCase() === address.toLowerCase());
 }
 
+/** Owner actions in words, for the confirmation toast. */
+const ACTION_WORDS: Record<string, string> = {
+  setPolicy: "limits updated",
+  setPayee: "payee updated",
+  setPaused: "pause switch changed",
+  setAgent: "agent updated",
+  setMerchant: "merchant updated",
+  setIssuer: "rider key updated",
+  revokeIssuer: "rider key revoked",
+  setLinePolicy: "line limits updated",
+  openLine: "line opened",
+  extendLine: "line topped up",
+  closeLine: "line closed",
+  approve: "payment approved",
+  reject: "payment rejected",
+  deposit: "deposit made",
+  withdraw: "withdrawal made",
+};
+
 /** Send an owner transaction to the vault and wait for it. */
 export function useVaultAction() {
   const { net } = useNetwork();
@@ -80,13 +101,14 @@ export function useVaultAction() {
   const { writeContractAsync } = useWriteContract();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ExplainedError | null>(null);
   const [lastTx, setLastTx] = useState<`0x${string}` | null>(null);
 
   async function send(label: string, functionName: string, args: unknown[]) {
     if (!net.vault || !client) return false;
     setBusy(label);
     setError(null);
+    let sent: `0x${string}` | null = null;
     try {
       const hash = await writeContractAsync({
         address: net.vault,
@@ -97,23 +119,38 @@ export function useVaultAction() {
         type: "legacy",
       } as never);
       setLastTx(hash);
+      sent = hash;
       const receipt = await client.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error("The transaction reverted.");
       await qc.invalidateQueries();
+      // Every policy action ends with its on-chain proof: the toast opens the transaction.
+      const what = ACTION_WORDS[functionName] ?? functionName;
+      toast({ tone: "good", title: `Done: ${what}`, detail: `Confirmed on ${net.label}. Tap to see the transaction.`, tx: hash });
       return true;
     } catch (e) {
-      setError(explain(e));
+      setError(explainAction(e));
+      if (sent) toast({ tone: "bad", title: `Failed: ${ACTION_WORDS[functionName] ?? functionName}`, detail: "The transaction was mined but reverted.", tx: sent });
       return false;
     } finally {
       setBusy(null);
     }
   }
-  return { send, busy, error, lastTx, clearError: () => setError(null) };
+  return { send, busy, error: error?.text ?? null, errorAction: error?.action, lastTx, clearError: () => setError(null) };
 }
 
 /** Read every event of one kind from the vault (chunked: Aevum caps getLogs at 1,000 blocks). */
 export function useVaultEvents<
-  N extends "PayeeSet" | "LineOpened" | "ApprovalRequested" | "VoucherRedeemed" | "Paid" | "MerchantSet" | "IssuerSet",
+  N extends
+    | "PayeeSet"
+    | "LineOpened"
+    | "ApprovalRequested"
+    | "VoucherRedeemed"
+    | "Paid"
+    | "MerchantSet"
+    | "IssuerSet"
+    | "IssuerRevoked"
+    | "PaymentRelayed"
+    | "SettlementRejected",
 >(name: N) {
   const { net } = useNetwork();
   const client = usePublicClient({ chainId: net.chain.id }) as PublicClient | undefined;

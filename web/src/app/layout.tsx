@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Inter_Tight, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { Header } from "@/components/Header";
+import { ProofLinks } from "@/components/ProofLinks";
 import { ServiceWorker } from "@/components/ServiceWorker";
 import { TableLabels } from "@/components/TableLabels";
 import { LiveAgentToasts, Toaster } from "@/components/Toasts";
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Providers>
           <Header />
           {children}
+          <ProofLinks />
           <ServiceWorker />
           <TableLabels />
           <Toaster />

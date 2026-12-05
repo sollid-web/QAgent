@@ -51,7 +51,7 @@ const merchant = addr(KEYS.supplier);
 const vault = "0x1111111111111111111111111111111111111111" as Address;
 
 function voucher(pk: ReturnType<typeof fakePasskey>, amount: bigint, over: Partial<Voucher> = {}, opts?: { flags?: number; extra?: boolean }): Voucher {
-  const base = { chainId: 44005, vault, merchant, amount, voucherId: randomId(), issuedAt: NOW, lineId: 1, ...over };
+  const base = { chainId: 44005, vault, merchant, amount, voucherId: randomId(), issuedAt: NOW, lineId: 1, validAfter: 0, validBefore: NOW + 3 * 86400, ...over };
   return { ...base, signature: pk.sign(voucherDigest(base), opts) };
 }
 
@@ -93,6 +93,8 @@ describe("passkey vouchers", () => {
 
     const tampered = { ...good, amount: 9_000_000n };
     assert.equal(verifyPasskeyVoucher(tampered, pk), false);
+    // The window is signed too: stretching it breaks the signature.
+    assert.equal(verifyPasskeyVoucher({ ...good, validBefore: good.validBefore + 86400 }, pk), false);
 
     const noFingerprint = voucher(pk, 1n, {}, { flags: 0x01 });
     assert.equal(verifyPasskeyVoucher(noFingerprint, pk), false);
@@ -116,7 +118,7 @@ describe("passkey vouchers", () => {
       const expires = BigInt(Math.floor(Date.now() / 1000) + 86400);
       await wait(await owner.writeContract({ address: realVault, abi: qagentVaultAbi, functionName: "openLine", args: [merchant, pk.address, 10_000_000n, expires] }));
 
-      const v = voucher(pk, 3_000_000n, { chainId: 31337, vault: realVault, issuedAt: Math.floor(Date.now() / 1000) }, { extra: true });
+      const v = voucher(pk, 3_000_000n, { chainId: 31337, vault: realVault, issuedAt: Math.floor(Date.now() / 1000), validBefore: Number(expires) }, { extra: true });
       const decoded = decodeVoucher(encodeVoucher(v));
       const ok = await c.public.readContract({ address: realVault, abi: qagentVaultAbi, functionName: "verifyPasskey", args: [voucherDigest(decoded), decoded.signature, pk.x, pk.y] });
       assert.equal(ok, true);

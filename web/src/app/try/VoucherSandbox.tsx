@@ -10,7 +10,9 @@ import {
   redFlags,
   payeeNameHash,
   qagentVaultAbi,
+  redeemArgs,
   signVoucher,
+  voucherDigest,
   spendableOffline,
   validate,
   type AcceptedVoucher,
@@ -22,7 +24,9 @@ import {
 import Link from "next/link";
 import { CheckIcon, CrossIcon, WarnIcon } from "@/components/Icons";
 import { useEffect, useMemo, useState } from "react";
-import { getAddress, zeroAddress, type Address } from "viem";
+import { BaseError, ContractFunctionRevertedError, zeroAddress, type Address, type Hex } from "viem";
+import { Lifecycle } from "@/components/Lifecycle";
+import { PayloadInspector } from "@/components/PayloadInspector";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { usePublicClient } from "wagmi";
 import { QR } from "@/components/QR";
@@ -33,8 +37,18 @@ import { fmt, toUnits, useVault } from "@/lib/qagent";
 
 type Seen = { voucher: Voucher; check: OfflineCheck; label: string };
 
+/** What the one-click sample found, step by step. */
+type Sample = {
+  voucher: Voucher;
+  offline: OfflineCheck;
+  /** null: no vault on this network, so the live checks were skipped. */
+  digest: { local: Hex; onchain: Hex } | null | { error: string };
+  dryRun: { answer: string } | null;
+};
+
 export function VoucherSandbox() {
-  const { vault, chainId } = useVault();
+  const { vault, chainId, net } = useVault();
+  const client = usePublicClient({ chainId });
   const rider = useMemo(() => privateKeyToAccount(generatePrivateKey()), []);
   const merchant = useMemo(() => privateKeyToAccount(generatePrivateKey()).address, []);
   const now = Math.floor(Date.now() / 1000);
@@ -59,7 +73,8 @@ export function VoucherSandbox() {
   const [accepted, setAccepted] = useState<AcceptedVoucher[]>([]);
   const left = spendableOffline(line, accepted);
 
-  const base = { chainId, vault: line.vault, merchant };
+  // Like the real rider phone: a voucher is valid until its line ends.
+  const base = { chainId, vault: line.vault, merchant, validBefore: line.expiresAt };
 
   async function inspect(voucher: Voucher, label: string) {
     const check = await checkVoucherOffline(voucher, line, accepted, Math.floor(Date.now() / 1000));
@@ -70,6 +85,41 @@ export function VoucherSandbox() {
     const v = await signVoucher(rider, { ...base, amount: toUnits(amount || "0"), lineId: 1 });
     setLast(v);
     await inspect(v, "The rider's voucher");
+  }
+
+  // ---- One-click judge sample: a real signature, real checks, and a dry run against the live vault. ----
+  const [sample, setSample] = useState<Sample | null>(null);
+  const [loadingSample, setLoadingSample] = useState(false);
+  async function loadSample() {
+    setLoadingSample(true);
+    try {
+      // 1. Signed offline, by this page's throwaway rider key (made in your browser, never sent anywhere).
+      const voucher = await signVoucher(rider, { ...base, amount: 1_250_000n, lineId: 1 });
+      // 2. Stored / queued: the merchant phone's offline check, the same code the Merchant page runs.
+      const offline = await checkVoucherOffline(voucher, line, [], Math.floor(Date.now() / 1000));
+      let digest: Sample["digest"] = null;
+      let dryRun: Sample["dryRun"] = null;
+      if (vault && client) {
+        // 3. The live vault computes the same EIP-712 digest: proof the payload is what it will verify.
+        try {
+          const onchain = await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "voucherDigest", args: [redeemArgs(voucher)[0]] });
+          digest = { local: voucherDigest(voucher), onchain };
+        } catch (e) {
+          digest = { error: (e as Error).message.split("\n")[0] };
+        }
+        // 4. Dry run (eth_call: nothing is sent, nothing is paid) of exactly what a relayer would submit.
+        try {
+          await client.simulateContract({ account: rider.address, address: vault, abi: qagentVaultAbi, functionName: "redeem", args: redeemArgs(voucher) });
+          dryRun = { answer: "accepted" };
+        } catch (e) {
+          const r = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
+          dryRun = { answer: r instanceof ContractFunctionRevertedError ? (r.data?.errorName ?? r.shortMessage) : (e as Error).message.split("\n")[0] };
+        }
+      }
+      setSample({ voucher, offline, digest, dryRun });
+    } finally {
+      setLoadingSample(false);
+    }
   }
 
   const attacks: { label: string; run: () => Promise<void> }[] = [
@@ -110,6 +160,15 @@ export function VoucherSandbox() {
         simulated here. In the live app, the line&apos;s money is reserved in the vault, so a voucher the merchant accepts is guaranteed to be
         paid when anyone submits it.
       </p>
+      <div className="stack" style={{ gap: 12, marginBottom: 20 }}>
+        <div className="row" style={{ gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+          <button type="button" className="btn big" disabled={loadingSample} onClick={loadSample}>
+            {loadingSample ? "Signing and checking…" : "Load Sample Offline Authorization"}
+          </button>
+          <span className="faint">No wallet, no faucet, no gas: everything runs in your browser and as read-only calls.</span>
+        </div>
+        {sample && <SampleResult sample={sample} rider={rider.address} vault={vault} networkLabel={net.label} />}
+      </div>
       <div className="grid-2">
         <div className="stack" style={{ gap: 12 }}>
           <h3 style={{ margin: 0 }}>Rider&apos;s phone · offline</h3>
@@ -154,13 +213,17 @@ export function VoucherSandbox() {
               </div>
               <h2>{seen.check.ok ? "Good voucher" : "Don't accept"}</h2>
               <p className="muted">{seen.check.ok ? `${fmt(seen.check.leftAfter)} tUSD8 left after this.` : seen.check.reason}</p>
+              <div style={{ margin: "10px 0" }}>
+                <Lifecycle status={seen.check.ok ? "signed" : "rejected"} compact />
+              </div>
+              <PayloadInspector voucher={seen.voucher} />
               {seen.check.ok && (
                 <button
                   type="button"
                   className="btn"
                   style={{ marginTop: 10 }}
                   onClick={() => {
-                    setAccepted([{ voucher: seen.voucher, acceptedAt: Math.floor(Date.now() / 1000), status: "pending" }, ...accepted]);
+                    setAccepted([{ voucher: seen.voucher, acceptedAt: Math.floor(Date.now() / 1000), status: "queued" }, ...accepted]);
                     setSeen(null);
                   }}
                 >
@@ -174,5 +237,62 @@ export function VoucherSandbox() {
         </div>
       </div>
     </section>
+  );
+}
+
+/** The sample's four steps, with what is real and what is simulated spelled out. */
+function SampleResult({ sample, rider, vault, networkLabel }: { sample: Sample; rider: Address; vault: Address | undefined; networkLabel: string }) {
+  const { voucher, offline, digest, dryRun } = sample;
+  const digestOk = digest && "local" in digest && digest.local === digest.onchain;
+  return (
+    <div className="card stack" style={{ gap: 14, background: "var(--bg)" }}>
+      <div className="sim-banner">
+        <strong>SIMULATION</strong> · A throwaway rider key made in this browser signed a {fmt(voucher.amount)} tUSD8 voucher on a credit line that
+        exists only on this page. The signature and checks are real; relaying and settlement are a read-only dry run. Zero cost, no key
+        leaves your browser, nothing is sent on-chain.
+      </div>
+      <Lifecycle status="settled" simulated={["relayed", "settled"]} />
+      <ul className="check-list">
+        <li>
+          <span className="ok">✓</span>
+          <span>
+            <strong>Signed offline</strong>: an EIP-712 voucher paying <span className="mono">{short(voucher.merchant)}</span>, valid until{" "}
+            {new Date(voucher.validBefore * 1000).toLocaleString()}, signed by the throwaway rider key <span className="mono">{short(rider)}</span>.
+          </span>
+        </li>
+        <li>
+          <span className={offline.ok ? "ok" : "no"}>{offline.ok ? "✓" : "✕"}</span>
+          <span>
+            <strong>Stored / queued</strong>: merchant phone&apos;s offline check: {offline.ok ? `good voucher, ${fmt(offline.leftAfter)} tUSD8 left on the line.` : offline.reason}
+          </span>
+        </li>
+        <li>
+          <span className={digest === null ? "sim" : digestOk ? "ok" : "no"}>{digest === null ? "–" : digestOk ? "✓" : "✕"}</span>
+          <span>
+            <strong>Live vault agrees on the payload</strong>:{" "}
+            {digest === null
+              ? `no vault configured on ${networkLabel}, so this check was skipped.`
+              : "error" in digest
+                ? `couldn't reach the vault (${digest.error}).`
+                : digestOk
+                  ? `QAgentVault.voucherDigest() on ${networkLabel} returned the same digest the browser computed.`
+                  : "the vault's digest differs: this app and the deployed vault disagree on the voucher format."}
+            {vault && <> Vault <span className="mono">{short(vault)}</span>.</>}
+          </span>
+        </li>
+        <li>
+          <span className="sim">◌</span>
+          <span>
+            <strong>Relayed → settled (simulated)</strong>:{" "}
+            {dryRun === null
+              ? "skipped: no vault on this network."
+              : dryRun.answer === "LineNotOpen"
+                ? "a dry run of redeem() with this exact payload reached the vault, which answered LineNotOpen. That is expected: this sample's line is only on this page. On a real line opened by the owner, the same payload settles."
+                : `a dry run of redeem() answered: ${dryRun.answer}.`}
+          </span>
+        </li>
+      </ul>
+      <PayloadInspector voucher={voucher} open />
+    </div>
   );
 }

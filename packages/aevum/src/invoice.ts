@@ -1,4 +1,5 @@
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
+import { TUSD8_DECIMALS } from "./contracts";
 
 /** What the agent needs from an invoice before it can propose a payment. */
 export interface ExtractedInvoice {
@@ -225,7 +226,7 @@ export function validate(raw: Record<string, unknown>): ExtractedInvoice {
   if (!payeeName || payeeName.length > 120) throw new ExtractError("missing payee name");
   if (!isAddress(payTo)) throw new ExtractError("missing or invalid pay-to address");
   if (!/^\d+(\.\d{1,6})?$/.test(amount)) throw new ExtractError("missing or invalid amount");
-  const units = parseUnits(amount, 6);
+  const units = parseUnits(amount, TUSD8_DECIMALS);
   if (units === 0n) throw new ExtractError("amount is zero");
 
   let dueAt: number | null = null;

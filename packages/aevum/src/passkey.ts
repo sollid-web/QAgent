@@ -10,8 +10,8 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { randomId, voucherDomain, voucherTypes } from "./qagent";
-import type { Voucher } from "./voucher";
+import { voucherDomain, voucherMessage, voucherTypes } from "./qagent";
+import { voucherFields, type SignVoucherArgs, type Voucher } from "./voucher";
 
 /**
  * Passkey riders.
@@ -95,12 +95,13 @@ export function decodeWebAuthnSig(signature: Hex): WebAuthnSig | null {
   }
 }
 
-export function voucherDigest(v: Pick<Voucher, "chainId" | "vault" | "merchant" | "amount" | "voucherId" | "issuedAt" | "lineId">): Hex {
+/** The EIP-712 digest of a voucher: what QAgentVault.voucherDigest returns, and what a passkey signs. */
+export function voucherDigest(v: Omit<Voucher, "signature">): Hex {
   return hashTypedData({
     domain: voucherDomain(v.chainId, v.vault),
     types: voucherTypes,
     primaryType: "Voucher",
-    message: { merchant: v.merchant, amount: v.amount, voucherId: v.voucherId, issuedAt: BigInt(v.issuedAt), lineId: BigInt(v.lineId) },
+    message: voucherMessage(v),
   });
 }
 
@@ -113,12 +114,8 @@ export async function createPasskeyRider(name: string): Promise<PasskeyRider> {
 }
 
 /** Sign a voucher with the passkey (browser only, works offline). */
-export async function signVoucherWithPasskey(
-  rider: PasskeyRider,
-  args: { chainId: number; vault: Address; merchant: Address; amount: bigint; lineId: number; now?: number },
-): Promise<Voucher> {
-  const issuedAt = args.now ?? Math.floor(Date.now() / 1000);
-  const base = { chainId: args.chainId, vault: args.vault, merchant: args.merchant, amount: args.amount, voucherId: randomId(), issuedAt, lineId: args.lineId };
+export async function signVoucherWithPasskey(rider: PasskeyRider, args: SignVoucherArgs): Promise<Voucher> {
+  const base = voucherFields(args);
   const { metadata, signature } = await WebAuthnP256.sign({
     credentialId: rider.credentialId,
     challenge: voucherDigest(base),

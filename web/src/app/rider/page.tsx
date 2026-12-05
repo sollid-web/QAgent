@@ -21,6 +21,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { useReadContract } from "wagmi";
+import { Lifecycle } from "@/components/Lifecycle";
+import { PayloadInspector } from "@/components/PayloadInspector";
 import { QR } from "@/components/QR";
 import { Scanner } from "@/components/Scanner";
 import { toast } from "@/components/Toasts";
@@ -37,7 +39,10 @@ const AUTO_LOCK_MS = 10 * 60_000;
 const ISSUED = "qagent:rider:issued";
 const MERCHANTS = "qagent:rider:merchants";
 /** Line ids per merchant, saved while online so the rider can still sign offline. */
-const LINES = "qagent:rider:lines";
+// v2 also keeps each line's end: a voucher is valid until then (its validBefore). The v1 entries
+// (line id only) are ignored, so the phone saves the line again the next time it's online.
+const LINES = "qagent:rider:lines:v2";
+type SavedLine = { id: number; expiresAt: number };
 /** The rider's passkey: only its id and public key. The private key never leaves the phone's chip. */
 const PASSKEY = "qagent:rider:passkey";
 
@@ -140,19 +145,21 @@ export default function RiderPage() {
   });
   const l = line.data as readonly [Address, bigint, bigint, bigint, bigint, boolean] | undefined;
   const lineForMe = l && l[2] > 0n && myAddress && l[0].toLowerCase() === myAddress.toLowerCase();
-  const [savedLines, setSavedLines] = useState<Record<string, number>>({});
-  useEffect(() => setSavedLines(store.get<Record<string, number>>(LINES, {})), []);
-  // Remember this merchant's line id whenever we can see it online.
+  const [savedLines, setSavedLines] = useState<Record<string, SavedLine>>({});
+  useEffect(() => setSavedLines(store.get<Record<string, SavedLine>>(LINES, {})), []);
+  // Remember this merchant's line (id and end) whenever we can see it online. Topping a line up
+  // can push its end later, so a changed end is saved too.
   useEffect(() => {
     if (!lineForMe || !l || !isAddress(merchant)) return;
     const key = getAddress(merchant).toLowerCase();
-    const id = Number(l[4]);
-    if (savedLines[key] === id) return;
-    const next = { ...savedLines, [key]: id };
+    const saved = { id: Number(l[4]), expiresAt: Number(l[1]) };
+    if (savedLines[key]?.id === saved.id && savedLines[key]?.expiresAt === saved.expiresAt) return;
+    const next = { ...savedLines, [key]: saved };
     store.set(LINES, next);
     setSavedLines(next);
   }, [lineForMe, l, merchant, savedLines]);
-  const lineId = isAddress(merchant) ? savedLines[getAddress(merchant).toLowerCase()] : undefined;
+  const savedLine = isAddress(merchant) ? savedLines[getAddress(merchant).toLowerCase()] : undefined;
+  const lineId = savedLine?.id;
 
   const [signing, setSigning] = useState(false);
   async function sign() {
@@ -160,8 +167,8 @@ export default function RiderPage() {
     setError(null);
     setSigning(true);
     try {
-      if (!lineId) throw new Error("Go online once with this merchant entered, so this phone can save their line.");
-      const args = { chainId, vault, merchant: getAddress(merchant), amount: toUnits(amount), lineId };
+      if (!savedLine) throw new Error("Go online once with this merchant entered, so this phone can save their line.");
+      const args = { chainId, vault, merchant: getAddress(merchant), amount: toUnits(amount), lineId: savedLine.id, validBefore: savedLine.expiresAt };
       const v = passkey ? await signVoucherWithPasskey(passkey, args) : await signVoucher(account!, args);
       const list = [v, ...issued].slice(0, 50);
       store.set(ISSUED, list);
@@ -182,6 +189,17 @@ export default function RiderPage() {
   }
 
   const code = current ? encodeVoucher(current) : "";
+  // Online, the rider can see when the merchant's phone has redeemed it.
+  const settled = useReadContract({
+    address: vault,
+    abi: qagentVaultAbi,
+    functionName: "voucherUsed",
+    args: current ? [current.merchant, current.voucherId] : undefined,
+    chainId,
+    query: { enabled: Boolean(vault && current && online), refetchInterval: 10_000 },
+  });
+  const nowS = Math.floor(Date.now() / 1000);
+  const currentStage = settled.data ? "settled" : current && nowS >= current.validBefore ? "expired" : "signed";
 
   return (
     <main className="shell">
@@ -226,6 +244,19 @@ export default function RiderPage() {
           <Link className="btn ghost small block" style={{ marginTop: 12 }} href={`/merchant#v=${code}`}>
             Only one phone? Open it in Get paid →
           </Link>
+          <div style={{ marginTop: 16 }}>
+            <Lifecycle
+              status={currentStage}
+              reason={
+                currentStage === "signed"
+                  ? `Valid until ${new Date(current.validBefore * 1000).toLocaleString()}. The merchant's phone stores it and relays it when online.`
+                  : currentStage === "settled"
+                    ? "The merchant redeemed it: the vault paid them."
+                    : "Its time window closed before anyone redeemed it."
+              }
+            />
+          </div>
+          <PayloadInspector voucher={current} />
         </div>
       ) : (
         <div className="grid-2">

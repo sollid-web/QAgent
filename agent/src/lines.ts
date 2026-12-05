@@ -6,7 +6,8 @@
 //   - closes the line if it has ended, releasing what wasn't used back to the vault,
 //   - opens a fresh line if there is none,
 //   - tops up a line it opened when what's left drops below the threshold,
-// and watches redemptions for unusual bursts.
+// and watches redemptions for unusual bursts (plus revoked rider keys, relayed offline payments
+// and settlements the vault skipped, which it writes to the log).
 //
 // The vault is the authority: the daemon dry-runs every call first (eth_call as the agent) and
 // skips anything the vault would refuse (merchant or rider not approved, over the agent's
@@ -16,15 +17,18 @@
 import {
   BaseError,
   ContractFunctionRevertedError,
+  decodeEventLog,
   encodeFunctionData,
   formatUnits,
   getAbiItem,
+  toFunctionSelector,
   type Abi,
+  type AbiEvent,
   type Address,
   type Hex,
   type PublicClient,
 } from "viem";
-import { getLogsChunked, qagentVaultAbi } from "@aevum-kit/aevum";
+import { getLogsChunked, qagentVaultAbi, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { log, type Database } from "./db";
 import { payDigest, type Signer } from "./signer";
 
@@ -62,7 +66,7 @@ export const ALERT_COUNT = 10;
 /** A line ending within this long is extended when topped up. */
 const EXTEND_IF_ENDING_WITHIN = 86400;
 
-const t = (units: bigint | string) => `${formatUnits(BigInt(units), 6)} tUSD8`;
+const t = (units: bigint | string) => `${formatUnits(BigInt(units), TUSD8_DECIMALS)} tUSD8`;
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 type LineState = { issuer: Address; expiresAt: bigint; limit: bigint; redeemed: bigint; id: bigint; byAgent: boolean };
@@ -217,17 +221,30 @@ async function watchRedemptions(deps: LineDeps): Promise<number> {
   const saved = await db.prepare("SELECT value FROM config WHERE key = 'scan_block'").first<{ value: string }>();
   const from = saved ? BigInt(saved.value) + 1n : head > 2000n ? head - 2000n : 0n;
   if (from > head) return 0;
-  const logs = await getLogsChunked(client, {
-    address: vault,
-    event: getAbiItem({ abi: qagentVaultAbi as Abi, name: "VoucherRedeemed" }) as never,
-    fromBlock: from,
-    toBlock: head,
-  });
-  for (const l of logs as unknown as { args: { merchant: string; lineId: bigint; amount: bigint }; transactionHash: string }[]) {
-    await db
-      .prepare("INSERT OR IGNORE INTO redemptions (tx_hash, merchant, line_id, amount, ts) VALUES (?, ?, ?, ?, ?)")
-      .bind(l.transactionHash, l.args.merchant.toLowerCase(), Number(l.args.lineId), l.args.amount.toString(), now)
-      .run();
+  const events = (["VoucherRedeemed", "IssuerRevoked", "PaymentRelayed", "SettlementRejected"] as const).map(
+    (name) => getAbiItem({ abi: qagentVaultAbi as Abi, name }) as AbiEvent,
+  );
+  const logs = await getLogsChunked(client, { address: vault, events, fromBlock: from, toBlock: head });
+  for (const raw of logs as unknown as { data: Hex; topics: [Hex, ...Hex[]]; transactionHash: Hex }[]) {
+    let ev;
+    try {
+      ev = decodeEventLog({ abi: qagentVaultAbi, data: raw.data, topics: raw.topics });
+    } catch {
+      continue;
+    }
+    if (ev.eventName === "VoucherRedeemed") {
+      const a = ev.args;
+      await db
+        .prepare("INSERT OR IGNORE INTO voucher_redemptions (merchant, voucher_id, tx_hash, line_id, amount, ts) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(a.merchant.toLowerCase(), a.voucherId, raw.transactionHash, Number(a.lineId), a.amount.toString(), now)
+        .run();
+    } else if (ev.eventName === "IssuerRevoked") {
+      await log(db, now, "ALERT", `Owner revoked rider key ${short(ev.args.issuer)}`, "No new lines or top-ups for it. Its open line still pays out vouchers merchants already accepted, until it ends.", null, raw.transactionHash);
+    } else if (ev.eventName === "PaymentRelayed") {
+      await log(db, now, "EXEC", `Relayed an offline-signed payment`, `ref ${short(ev.args.ref)}, signed by ${short(ev.args.agent)}, submitted by ${short(ev.args.relayer)}${ev.args.requestId > 0n ? `, waiting for approval as request #${ev.args.requestId - 1n}` : ""}`, null, raw.transactionHash);
+    } else if (ev.eventName === "SettlementRejected") {
+      await log(db, now, "BLOCK", `Vault skipped a queued settlement`, `item ${short(ev.args.key)} refused: ${errorName(ev.args.errorSelector)}`, null, raw.transactionHash);
+    }
   }
   await db
     .prepare("INSERT INTO config (key, value, updated_at) VALUES ('scan_block', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
@@ -236,7 +253,7 @@ async function watchRedemptions(deps: LineDeps): Promise<number> {
 
   let alerts = 0;
   const recent = await db
-    .prepare("SELECT merchant, line_id, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS total FROM redemptions WHERE ts > ? GROUP BY merchant, line_id")
+    .prepare("SELECT merchant, line_id, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS total FROM voucher_redemptions WHERE ts > ? GROUP BY merchant, line_id")
     .bind(now - ALERT_WINDOW)
     .all<{ merchant: string; line_id: number; n: number; total: number }>();
   for (const r of recent.results) {
@@ -266,6 +283,15 @@ async function noteOnce(deps: LineDeps, key: string, title: string, detail: stri
   if (r.meta.changes === 0) return false;
   await log(deps.db, deps.now(), kind, title, detail);
   return true;
+}
+
+/** The vault error a 4-byte selector stands for ("Expired", "OverLine"…), or the raw selector. */
+function errorName(selector: Hex): string {
+  if (selector === "0x00000000") return "no reason given";
+  for (const item of qagentVaultAbi) {
+    if (item.type === "error" && toFunctionSelector(item as never) === selector) return item.name;
+  }
+  return selector;
 }
 
 function explain(reason: string): string {

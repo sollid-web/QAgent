@@ -3,11 +3,12 @@
 import { normalizePayeeName, payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { useState } from "react";
 import { isAddress, type Address } from "viem";
-import { useReadContracts } from "wagmi";
+import { useReadContract, useReadContracts } from "wagmi";
 import { short } from "@/lib/order";
 import { PlainRules } from "@/components/PlainRules";
 import { agentUrl } from "@/lib/env";
 import { fmt, toUnits, useAgent, useIsOwner, useVault, useVaultAction, useVaultEvents } from "@/lib/qagent";
+import { ErrorNote } from "@/components/ErrorNote";
 
 export default function RulesPage() {
   const v = useVault();
@@ -164,7 +165,7 @@ function Payees({ isOwner }: { isOwner: boolean }) {
           </button>
         </div>
       )}
-      {act.error && <p className="err">{act.error}</p>}
+      <ErrorNote error={act.error} action={act.errorAction} />
     </div>
   );
 }
@@ -217,7 +218,7 @@ function PolicyForm({ isOwner, current }: { isOwner: boolean; current: ReturnTyp
             {act.busy === "policy" ? "Confirm in your wallet…" : "Save limits"}
           </button>
         )}
-        {act.error && <p className="err">{act.error}</p>}
+        <ErrorNote error={act.error} action={act.errorAction} />
       </div>
     </div>
   );
@@ -247,7 +248,7 @@ function Agents({ isOwner }: { isOwner: boolean }) {
             {act.busy === "agent" ? "Confirm in your wallet…" : isAgent ? "Revoke agent" : "Allow as agent"}
           </button>
         )}
-        {act.error && <p className="err">{act.error}</p>}
+        <ErrorNote error={act.error} action={act.errorAction} />
       </div>
     </div>
   );
@@ -387,7 +388,7 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
           </button>
         </div>
       )}
-      {act.error && <p className="err">{act.error}</p>}
+      <ErrorNote error={act.error} action={act.errorAction} />
     </div>
   );
 }
@@ -410,6 +411,15 @@ function AgentLines({ isOwner }: { isOwner: boolean }) {
   const [maxTotal, setMaxTotal] = useState("");
   const [days, setDays] = useState("");
   const [addr, setAddr] = useState("");
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const revoked = useReadContract({
+    address: v.vault,
+    abi: qagentVaultAbi,
+    functionName: "issuerRevoked",
+    args: isAddress(addr) ? [addr] : undefined,
+    chainId: v.chainId,
+    query: { enabled: Boolean(v.vault && isAddress(addr)) },
+  });
 
   const latest = (evs: typeof merchants.data, key: "merchant" | "issuer") => {
     const m = new Map<string, boolean>();
@@ -507,9 +517,46 @@ function AgentLines({ isOwner }: { isOwner: boolean }) {
               </button>
             ))}
           </div>
+          {isAddress(addr) && revoked.data === true && (
+            <p className="faint">This rider key is permanently revoked on this vault. It can&apos;t be approved again or get new lines.</p>
+          )}
+          {isAddress(addr) && revoked.data === false && (
+            <div className="stack" style={{ gap: 8 }}>
+              {!confirmRevoke ? (
+                <button type="button" className="btn small warn" disabled={Boolean(act.busy)} onClick={() => setConfirmRevoke(true)}>
+                  Revoke rider key permanently
+                </button>
+              ) : (
+                <div className="notice bad" role="alertdialog" aria-label="Confirm revoking the rider key">
+                  <strong>Revoke {short(addr)} for good?</strong>
+                  <span>
+                    For a lost or compromised phone. This can&apos;t be undone: the key can never be approved again, and neither you nor the agent can
+                    open or top up a line for it. Its open line (if any) still pays out vouchers merchants already accepted, until it ends; close it
+                    on the Lines card to stop that.
+                  </span>
+                  <div className="row" style={{ gap: 10 }}>
+                    <button
+                      type="button"
+                      className="btn small warn"
+                      disabled={Boolean(act.busy)}
+                      onClick={async () => {
+                        if (await act.send("revoke", "revokeIssuer", [addr])) setConfirmRevoke(false);
+                        revoked.refetch();
+                      }}
+                    >
+                      {act.busy === "revoke" ? "Confirm in your wallet…" : "Yes, revoke permanently"}
+                    </button>
+                    <button type="button" className="btn small ghost" disabled={act.busy === "revoke"} onClick={() => setConfirmRevoke(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
-      {act.error && <p className="err">{act.error}</p>}
+      <ErrorNote error={act.error} action={act.errorAction} />
     </div>
   );
 }

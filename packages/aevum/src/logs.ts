@@ -3,7 +3,9 @@ import { MAX_LOG_RANGE } from "./chain";
 
 export interface ChunkedLogsArgs<E extends AbiEvent> {
   address: Address;
-  event: E;
+  event?: E;
+  /** Several kinds of event in one pass (instead of `event`): same number of requests. */
+  events?: readonly AbiEvent[];
   args?: Record<string, unknown>;
   fromBlock: bigint;
   toBlock?: bigint;
@@ -19,7 +21,7 @@ export interface ChunkedLogsArgs<E extends AbiEvent> {
  */
 export async function getLogsChunked<E extends AbiEvent>(
   client: PublicClient,
-  { address, event, args, fromBlock, toBlock, step = MAX_LOG_RANGE, onProgress }: ChunkedLogsArgs<E>,
+  { address, event, events, args, fromBlock, toBlock, step = MAX_LOG_RANGE, onProgress }: ChunkedLogsArgs<E>,
 ): Promise<GetLogsReturnType<E>> {
   if (step < 1n || step > MAX_LOG_RANGE) throw new Error(`step must be between 1 and ${MAX_LOG_RANGE}`);
   const end = toBlock ?? (await client.getBlockNumber());
@@ -28,7 +30,7 @@ export async function getLogsChunked<E extends AbiEvent>(
   for (let start = fromBlock; start <= end; start += step) {
     const stop = start + step - 1n > end ? end : start + step - 1n;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const logs = await client.getLogs({ address, event, args, fromBlock: start, toBlock: stop } as any);
+    const logs = await client.getLogs((events ? { address, events, fromBlock: start, toBlock: stop } : { address, event, args, fromBlock: start, toBlock: stop }) as any);
     out.push(...logs);
     onProgress?.(stop - fromBlock + 1n, total);
   }

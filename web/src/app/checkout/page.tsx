@@ -4,13 +4,13 @@ import { authorizationWindow, checkoutAbi, checkoutTypedData, erc20Abi, txUrl } 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { parseUnits, type Hash, type Hex } from "viem";
+import { formatUnits, parseUnits, type Hash, type Hex } from "viem";
 import { useAccount, useConfig, useReadContract } from "wagmi";
 import { readContract, signTypedData, simulateContract, waitForTransactionReceipt, writeContract } from "wagmi/actions";
 import { CheckIcon } from "@/components/Icons";
 import { useToken } from "@/components/useToken";
 import { useNetwork } from "@/lib/network";
-import { explain } from "@/lib/errors";
+import { explainAction, type ExplainedError } from "@/lib/errors";
 import { demoOrder, newOrderId, orderLabel, short } from "@/lib/order";
 
 type Mode = "gasless" | "standard";
@@ -43,7 +43,7 @@ export default function CheckoutPage() {
   const [orderId, setOrderId] = useState<Hex | null>(null);
   const [step, setStep] = useState(0);
   const [phase, setPhase] = useState<Phase>("idle");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ExplainedError | null>(null);
   const [txHash, setTxHash] = useState<Hash | null>(null);
   const [block, setBlock] = useState<bigint | null>(null);
 
@@ -158,7 +158,7 @@ export default function CheckoutPage() {
       setPhase("done");
       balance.refetch();
     } catch (e) {
-      setError(explain(e));
+      setError(explainAction(e));
       setPhase("error");
     }
   }
@@ -209,7 +209,7 @@ export default function CheckoutPage() {
             <dt>Checkout</dt>
             <dd>{checkoutAddress ? short(checkoutAddress) : "not deployed"}</dd>
             <dt>Your balance</dt>
-            <dd>{balance.data !== undefined ? `${(Number(balance.data) / 10 ** token.decimals).toFixed(2)} ${token.symbol}` : "—"}</dd>
+            <dd>{balance.data !== undefined ? `${formatUnits(balance.data, token.decimals)} ${token.symbol}` : "—"}</dd>
           </dl>
         </section>
 
@@ -270,7 +270,12 @@ export default function CheckoutPage() {
           {error && (
             <div className="notice bad" role="alert">
               <strong>Payment didn&apos;t go through</strong>
-              <span>{error}</span>
+              <span>{error.text}</span>
+              {error.action && (
+                <a href={error.action.href} target="_blank" rel="noreferrer">
+                  {error.action.label} →
+                </a>
+              )}
             </div>
           )}
 

@@ -2,12 +2,14 @@
 
 import {
   checkVoucherOffline,
+  currentStatus,
   decodeVoucher,
   encodeVoucher,
+  isOutstanding,
+  migrateAccepted,
   qagentVaultAbi,
   REDEEM_MARGIN_SECONDS,
   spendableOffline,
-  txUrl,
   VoucherFormatError,
   type AcceptedVoucher,
   type CachedLine,
@@ -16,7 +18,10 @@ import {
 } from "@aevum-kit/aevum";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QR } from "@/components/QR";
-import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { getAddress, isAddress, parseEventLogs, type Address, type Hex } from "viem";
+import { Lifecycle } from "@/components/Lifecycle";
+import { PayloadInspector } from "@/components/PayloadInspector";
+import { rejectionReason } from "@/lib/vaultEvents";
 import { TxLink } from "@/components/TxSheet";
 import { toast } from "@/components/Toasts";
 import { useAccount, usePublicClient } from "wagmi";
@@ -29,6 +34,11 @@ import { demo } from "@/lib/env";
 const ME = "qagent:merchant:address";
 const lineKey = (chainId: number, vault: string) => `qagent:merchant:line:${chainId}:${vault.toLowerCase()}`;
 const acceptedKey = (chainId: number, vault: string) => `qagent:merchant:accepted:${chainId}:${vault.toLowerCase()}`;
+/** Vouchers per /api/redeem request (one redeemBatch transaction each). */
+const BATCH = 20;
+/** Relayer refusals worth retrying later: the voucher stays queued. */
+const TRANSIENT = /already being redeemed|twice|busy|too many|daily limit|out of gas|isn't valid yet/i;
+const nowSec = () => Math.floor(Date.now() / 1000);
 
 export default function MerchantPage() {
   const { vault, chainId, net } = useVault();
@@ -53,7 +63,7 @@ export default function MerchantPage() {
     setMe(saved);
     if (vault) {
       setLine(store.get<CachedLine | undefined>(lineKey(chainId, vault), undefined));
-      setAccepted(store.get<AcceptedVoucher[]>(acceptedKey(chainId, vault), []));
+      setAccepted(migrateAccepted(store.get<unknown>(acceptedKey(chainId, vault), [])));
     }
   }, [vault, chainId]);
 
@@ -111,15 +121,21 @@ export default function MerchantPage() {
       store.set(lineKey(chainId, vault), l);
 
       // Settle our own list against the chain: anything the vault already paid is done.
-      const pending = store.get<AcceptedVoucher[]>(acceptedKey(chainId, vault), []);
-      const used = await Promise.all(
-        pending.map((a) =>
-          a.status === "pending"
-            ? client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "voucherUsed", args: [merchant, a.voucher.voucherId] })
-            : Promise.resolve(a.status === "redeemed"),
-        ),
+      const list = migrateAccepted(store.get<unknown>(acceptedKey(chainId, vault), []));
+      const next = await Promise.all(
+        list.map(async (a): Promise<AcceptedVoucher> => {
+          if (!isOutstanding(a)) return a;
+          const used = await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "voucherUsed", args: [merchant, a.voucher.voucherId] });
+          if (used) return { ...a, status: "settled", error: undefined };
+          // Relayed earlier but this phone never saw the outcome (closed tab, lost signal).
+          if (a.status === "relayed" && a.txHash) {
+            const rc = await client.getTransactionReceipt({ hash: a.txHash }).catch(() => null);
+            if (rc) return { ...a, ...outcome(a.voucher.voucherId, rc.status, rc.logs) };
+          }
+          return a;
+        }),
       );
-      saveAccepted(pending.map((a, i) => (a.status === "pending" && used[i] ? { ...a, status: "redeemed" } : a)));
+      saveAccepted(next);
     } catch (e) {
       setSyncError(`Couldn't reach the network: ${(e as Error).message.split("\n")[0]}`);
     } finally {
@@ -180,7 +196,7 @@ export default function MerchantPage() {
 
   function accept() {
     if (!candidate?.check.ok) return;
-    saveAccepted([{ voucher: candidate.voucher, acceptedAt: Math.floor(Date.now() / 1000), status: "pending" }, ...accepted]);
+    saveAccepted([{ voucher: candidate.voucher, acceptedAt: nowSec(), status: "queued" }, ...accepted]);
     toast({
       tone: "good",
       title: `Accepted ${fmt(candidate.voucher.amount)} tUSD8`,
@@ -190,27 +206,55 @@ export default function MerchantPage() {
     setPaste("");
   }
 
+  /**
+   * Store-and-forward: send every queued voucher to the relayer, up to 20 per redeemBatch
+   * transaction. Each one moves queued → relayed (transaction sent) → settled (VoucherRedeemed in
+   * the receipt), or to rejected (refused by the relayer's checks, or skipped by the vault).
+   */
   async function redeemAll() {
     setRedeeming(true);
-    let list = [...accepted];
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].status !== "pending") continue;
+    const now = nowSec();
+    let list: AcceptedVoucher[] = accepted.map((a) =>
+      a.status === "queued" && currentStatus(a, now) === "expired" ? { ...a, status: "expired", error: "Its time window closed before it was redeemed." } : a,
+    );
+    const update = (id: Hex, patch: Partial<AcceptedVoucher>) => {
+      list = list.map((a) => (a.voucher.voucherId === id ? { ...a, ...patch } : a));
+      saveAccepted(list);
+    };
+    saveAccepted(list);
+    const due = list.filter((a) => a.status === "queued");
+    for (let i = 0; i < due.length; i += BATCH) {
+      const chunk = due.slice(i, i + BATCH);
       try {
         const res = await fetch("/api/redeem", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ code: encodeVoucher(list[i].voucher) }),
+          body: JSON.stringify({ codes: chunk.map((a) => encodeVoucher(a.voucher)) }),
         });
-        const body = (await res.json()) as { hash?: `0x${string}`; error?: string; already?: boolean };
-        if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-        if (body.hash && client) await client.waitForTransactionReceipt({ hash: body.hash });
-        list[i] = { ...list[i], status: "redeemed", txHash: body.hash, error: undefined };
-        toast({ tone: "good", title: `Paid: ${fmt(list[i].voucher.amount)} tUSD8 is in your wallet`, detail: `Settled on ${net.label}`, tx: body.hash });
+        const body = (await res.json()) as { hash?: Hex; error?: string; results?: { status: "submitted" | "already" | "refused"; reason?: string }[] };
+        if (!body.results) throw new Error(body.error ?? `HTTP ${res.status}`);
+        body.results.forEach((r, k) => {
+          const id = chunk[k].voucher.voucherId;
+          if (r.status === "submitted") update(id, { status: "relayed", txHash: body.hash, error: undefined });
+          else if (r.status === "already") update(id, { status: "settled", error: undefined });
+          else if (TRANSIENT.test(r.reason ?? "")) update(id, { error: r.reason });
+          else update(id, { status: "rejected", error: r.reason });
+        });
+        if (body.hash && client) {
+          const rc = await client.waitForTransactionReceipt({ hash: body.hash });
+          let paid = 0n;
+          for (const a of chunk) {
+            if (list.find((x) => x.voucher.voucherId === a.voucher.voucherId)?.status !== "relayed") continue;
+            const o = outcome(a.voucher.voucherId, rc.status, rc.logs);
+            update(a.voucher.voucherId, o);
+            if (o.status === "settled") paid += a.voucher.amount;
+          }
+          if (paid > 0n) toast({ tone: "good", title: `Paid: ${fmt(paid)} tUSD8 is in your wallet`, detail: `Settled on ${net.label}`, tx: body.hash });
+        }
       } catch (e) {
-        list[i] = { ...list[i], error: (e as Error).message };
+        // The request itself failed (offline, relayer down): everything stays queued for next time.
+        for (const a of chunk) update(a.voucher.voucherId, { error: (e as Error).message });
       }
-      list = [...list];
-      saveAccepted(list);
     }
     setRedeeming(false);
     sync();
@@ -223,7 +267,7 @@ export default function MerchantPage() {
       autoTried.current = false;
       return;
     }
-    if (autoTried.current || redeeming || !accepted.some((a) => a.status === "pending" && !a.error)) return;
+    if (autoTried.current || redeeming || !accepted.some((a) => currentStatus(a, nowSec()) === "queued" && !a.error)) return;
     autoTried.current = true;
     redeemAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -232,8 +276,9 @@ export default function MerchantPage() {
 
   const now = Math.floor(Date.now() / 1000);
   const left = line ? spendableOffline(line, accepted) : 0n;
-  const pending = accepted.filter((a) => a.status === "pending");
-  const pendingTotal = pending.reduce((s, a) => s + a.voucher.amount, 0n);
+  const pending = accepted.filter((a) => currentStatus(a, now) === "queued");
+  const pendingTotal = accepted.filter(isOutstanding).reduce((s, a) => s + a.voucher.amount, 0n);
+  const queuedTotal = pending.reduce((s, a) => s + a.voucher.amount, 0n);
   const redeemBy = line ? line.expiresAt - REDEEM_MARGIN_SECONDS : 0;
 
   const lineCard = (
@@ -314,7 +359,7 @@ export default function MerchantPage() {
           {!line && lineCard}
           <div className="card">
             {candidate ? (
-              <Verdict candidate={candidate} onAccept={accept} onCancel={() => setCandidate(null)} />
+              <Verdict candidate={candidate} passkey={line?.passkey} onAccept={accept} onCancel={() => setCandidate(null)} />
             ) : (
               <>
                 {line ? (
@@ -370,27 +415,31 @@ export default function MerchantPage() {
             Back online, this phone redeems them by itself, and our relayer pays the fee. The money can only ever go to you.
           </p>
           <button type="button" className="btn" disabled={!online || pending.length === 0 || redeeming} onClick={redeemAll}>
-            {redeeming ? "Getting your money…" : pending.length ? `Redeem ${pending.length} (${fmt(pendingTotal)} tUSD8)` : "Nothing to redeem"}
+            {redeeming ? "Getting your money…" : pending.length ? `Redeem ${pending.length} (${fmt(queuedTotal)} tUSD8)` : "Nothing to redeem"}
           </button>
           {pending.length > 0 && !online && <p className="faint" style={{ marginTop: 8 }}>These redeem by themselves when this phone is back online.</p>}
           <ul className="feed" style={{ marginTop: 12 }}>
-            {accepted.map((a) => (
-              <li key={a.voucher.voucherId} style={{ gridTemplateColumns: "76px minmax(0,1fr) auto" }}>
-                <span className="when">{ago(a.acceptedAt)}</span>
-                <span>
-                  <strong className="num">{fmt(a.voucher.amount)} tUSD8</strong>
-                  {a.error && <div className="detail err">{a.error}</div>}
-                  {a.txHash && net.hasExplorer && (
-                    <div className="detail">
-                      <TxLink hash={a.txHash}>
-                        {short(a.txHash)}
-                      </TxLink>
-                    </div>
-                  )}
-                </span>
-                <span className={`status ${a.status}`}>{a.status === "pending" ? "to redeem" : a.status}</span>
-              </li>
-            ))}
+            {accepted.map((a) => {
+              const status = currentStatus(a, now);
+              return (
+                <li key={a.voucher.voucherId} style={{ gridTemplateColumns: "76px minmax(0,1fr) auto" }}>
+                  <span className="when">{ago(a.acceptedAt)}</span>
+                  <span className="stack" style={{ gap: 6 }}>
+                    <strong className="num">{fmt(a.voucher.amount)} tUSD8</strong>
+                    <Lifecycle status={status} txHash={a.txHash} compact />
+                    {a.error && <div className="detail err">{a.error}</div>}
+                    {status === "expired" && !a.error && <div className="detail err">Its time window closed before it was redeemed.</div>}
+                    {a.txHash && (
+                      <div className="detail">
+                        <TxLink hash={a.txHash}>{net.hasExplorer ? `View on explorer · ${short(a.txHash)}` : short(a.txHash)}</TxLink>
+                      </div>
+                    )}
+                    <PayloadInspector voucher={a.voucher} passkey={line?.passkey} />
+                  </span>
+                  <span className={`status ${status}`}>{status === "queued" ? "to redeem" : status}</span>
+                </li>
+              );
+            })}
             {accepted.length === 0 && <li className="faint">None yet.</li>}
           </ul>
         </div>
@@ -399,12 +448,24 @@ export default function MerchantPage() {
   );
 }
 
+/** What the receipt says happened to one voucher in a redeem / redeemBatch transaction. */
+function outcome(voucherId: Hex, status: "success" | "reverted", logs: Parameters<typeof parseEventLogs>[0]["logs"]): Partial<AcceptedVoucher> {
+  if (status !== "success") return { status: "queued", txHash: undefined, error: "The transaction reverted. It will be retried." };
+  const events = parseEventLogs({ abi: qagentVaultAbi, logs });
+  const id = voucherId.toLowerCase();
+  if (events.some((e) => e.eventName === "VoucherRedeemed" && e.args.voucherId.toLowerCase() === id)) return { status: "settled", error: undefined };
+  const skipped = events.find((e) => e.eventName === "SettlementRejected" && e.args.key.toLowerCase() === id);
+  return { status: "rejected", error: skipped && skipped.eventName === "SettlementRejected" ? rejectionReason(skipped.args.errorSelector) : "Not settled by this transaction." };
+}
+
 function Verdict({
   candidate,
+  passkey,
   onAccept,
   onCancel,
 }: {
   candidate: { voucher: Voucher; check: OfflineCheck };
+  passkey?: { x: Hex; y: Hex };
   onAccept: () => void;
   onCancel: () => void;
 }) {
@@ -428,6 +489,8 @@ function Verdict({
           {check.ok ? "Cancel" : "Back"}
         </button>
       </div>
+      <Lifecycle status="signed" />
+      <PayloadInspector voucher={voucher} passkey={passkey} />
     </div>
   );
 }

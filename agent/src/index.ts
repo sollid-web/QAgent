@@ -17,7 +17,7 @@
  *   POST /api/tick       run one cycle now
  */
 import { createPublicClient, defineChain, formatUnits, getAddress, http, isAddress, parseUnits, type Address } from "viem";
-import { aiBaseUrl, askModelJson, invoiceRefHash, payeeNameHash, planRules, qagentVaultAbi, type ReaderOptions } from "@aevum-kit/aevum";
+import { aiBaseUrl, askModelJson, invoiceRefHash, payeeNameHash, planRules, qagentVaultAbi, TUSD8_DECIMALS, type ReaderOptions } from "@aevum-kit/aevum";
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
@@ -132,7 +132,7 @@ async function vaultState(env: Env) {
     read<bigint>("spentOnDay", [day]),
     read<Address>("owner"),
   ]);
-  const t = (v: bigint) => formatUnits(v, 6);
+  const t = (v: bigint) => formatUnits(v, TUSD8_DECIMALS);
   return {
     vault,
     owner,
@@ -233,7 +233,7 @@ async function ask(env: Env, request: Request) {
     now: new Date().toISOString(),
     vault,
     suppliers: suppliers.results,
-    recentInvoices: invoices.results.map((r) => ({ ...r, amount: formatUnits(BigInt(String(r.amount)), 6), updated: new Date(Number(r.updated_at) * 1000).toISOString() })),
+    recentInvoices: invoices.results.map((r) => ({ ...r, amount: formatUnits(BigInt(String(r.amount)), TUSD8_DECIMALS), updated: new Date(Number(r.updated_at) * 1000).toISOString() })),
     agentDecisions: recent.results.map((r) => ({ when: new Date(Number(r.ts) * 1000).toISOString(), kind: r.kind, what: r.title, detail: String(r.detail ?? "").slice(0, 200) })),
   };
   let raw: Record<string, unknown>;
@@ -288,7 +288,7 @@ async function ask(env: Env, request: Request) {
         .catch((e) => ({ error: String(e) }));
       if ("meta" in r) {
         queued = Number(r.meta.last_row_id);
-        await log(env.DB, t, "READ", `Owner asked: pay ${inv.ref}`, `${formatUnits(inv.amount, 6)} tUSD8 to ${inv.payeeName} (${inv.payTo}) · "${text.slice(0, 120)}"`, queued);
+        await log(env.DB, t, "READ", `Owner asked: pay ${inv.ref}`, `${formatUnits(inv.amount, TUSD8_DECIMALS)} tUSD8 to ${inv.payeeName} (${inv.payTo}) · "${text.slice(0, 120)}"`, queued);
       }
     }
     const out = json(env, { intent, answer, warnings, invoice: { ...inv, amount: inv.amount.toString() }, check, queued });
@@ -343,7 +343,7 @@ async function addInvoice(env: Env, request: Request) {
       t,
       "READ",
       `Read invoice ${extracted.ref}${source === "ai" ? " with AI" : ""}`,
-      `${formatUnits(extracted.amount, 6)} tUSD8 to ${extracted.payeeName} (${extracted.payTo}), due ${new Date(dueAt * 1000).toISOString().slice(0, 10)}` +
+      `${formatUnits(extracted.amount, TUSD8_DECIMALS)} tUSD8 to ${extracted.payeeName} (${extracted.payTo}), due ${new Date(dueAt * 1000).toISOString().slice(0, 10)}` +
         (warnings.length ? ` · ⚠ ${warnings.join("; ")}` : ""),
       r.meta.last_row_id,
     );
@@ -416,7 +416,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     const rows = await env.DB.prepare(
       "SELECT id, ref, payee_name, payee_address, amount, due_at, status, reason, source, tx_hash, request_id, created_at, updated_at FROM invoices ORDER BY id DESC LIMIT 200",
     ).all<InvoiceRow>();
-    return json(env, rows.results.map((r) => ({ ...r, amountFormatted: formatUnits(BigInt(r.amount), 6) })));
+    return json(env, rows.results.map((r) => ({ ...r, amountFormatted: formatUnits(BigInt(r.amount), TUSD8_DECIMALS) })));
   }
 
   if (path === "/api/evidence" && method === "GET") {
@@ -426,7 +426,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       env.DB.prepare("SELECT ts, kind, title, detail, tx_hash FROM log ORDER BY id DESC LIMIT 200").all(),
       env.DB.prepare("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM ticks").first(),
       env.DB.prepare("SELECT merchant, issuer, label, target, refill_below, duration, active FROM line_targets").all<Record<string, string>>(),
-      env.DB.prepare("SELECT tx_hash, merchant, line_id, amount, ts FROM redemptions ORDER BY ts DESC LIMIT 100").all<Record<string, string>>(),
+      env.DB.prepare("SELECT tx_hash, merchant, voucher_id, line_id, amount, ts FROM voucher_redemptions ORDER BY ts DESC LIMIT 100").all<Record<string, string>>(),
     ]);
     let vault: unknown;
     try {
@@ -442,17 +442,17 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       daemon: tickCount,
       invoices: invoices.results.map((r) => ({
         ...r,
-        amount: formatUnits(BigInt(r.amount), 6),
+        amount: formatUnits(BigInt(r.amount), TUSD8_DECIMALS),
         txUrl: r.tx_hash ? `${explorer}/tx/${r.tx_hash}` : null,
       })),
       managedLines: lineTargets.results.map((r) => ({
         ...r,
-        target: formatUnits(BigInt(r.target), 6),
-        refill_below: formatUnits(BigInt(r.refill_below), 6),
+        target: formatUnits(BigInt(r.target), TUSD8_DECIMALS),
+        refill_below: formatUnits(BigInt(r.refill_below), TUSD8_DECIMALS),
       })),
       voucherRedemptions: redemptions.results.map((r) => ({
         ...r,
-        amount: formatUnits(BigInt(r.amount), 6),
+        amount: formatUnits(BigInt(r.amount), TUSD8_DECIMALS),
         txUrl: `${explorer}/tx/${r.tx_hash}`,
       })),
       log: logRows.results,
@@ -479,14 +479,14 @@ export async function handle(request: Request, env: Env): Promise<Response> {
           functionName: "lines",
           args: [tg.merchant as Address],
         });
-        line = limit === 0n ? null : { id: Number(id), issuer, expiresAt: Number(expiresAt), limit: formatUnits(limit, 6), redeemed: formatUnits(redeemed, 6), available: formatUnits(limit - redeemed, 6), byAgent };
+        line = limit === 0n ? null : { id: Number(id), issuer, expiresAt: Number(expiresAt), limit: formatUnits(limit, TUSD8_DECIMALS), redeemed: formatUnits(redeemed, TUSD8_DECIMALS), available: formatUnits(limit - redeemed, TUSD8_DECIMALS), byAgent };
       } catch {
         /* RPC hiccup: show the target without live state */
       }
       out.push({
         ...tg,
-        target: formatUnits(BigInt(tg.target as string), 6),
-        refill_below: formatUnits(BigInt(tg.refill_below as string), 6),
+        target: formatUnits(BigInt(tg.target as string), TUSD8_DECIMALS),
+        refill_below: formatUnits(BigInt(tg.refill_below as string), TUSD8_DECIMALS),
         line,
       });
     }
@@ -503,7 +503,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     const amt = (k: string) => {
       const v = String(b[k] ?? "");
       if (!/^\d+(\.\d{1,6})?$/.test(v)) throw new Error(`${k} must be a tUSD8 amount like "2.5"`);
-      return parseUnits(v, 6);
+      return parseUnits(v, TUSD8_DECIMALS);
     };
     try {
       if (!isAddress(merchant) || !isAddress(issuer)) throw new Error("merchant and issuer must be addresses");
@@ -523,7 +523,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       )
         .bind(merchant.toLowerCase(), getAddress(issuer), label, target.toString(), refill.toString(), Math.round(hours * 3600), active, t, t)
         .run();
-      await log(env.DB, t, "CONFIG", `${active ? "Managing" : "Stopped managing"} lines for ${label || merchant}`, `${formatUnits(target, 6)} tUSD8 available, top up below ${formatUnits(refill, 6)}, ${hours}h per line, rider ${issuer}`);
+      await log(env.DB, t, "CONFIG", `${active ? "Managing" : "Stopped managing"} lines for ${label || merchant}`, `${formatUnits(target, TUSD8_DECIMALS)} tUSD8 available, top up below ${formatUnits(refill, TUSD8_DECIMALS)}, ${hours}h per line, rider ${issuer}`);
       return json(env, { ok: true }, 201);
     } catch (e) {
       return json(env, { error: (e as Error).message }, 400);

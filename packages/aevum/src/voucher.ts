@@ -1,5 +1,5 @@
 import { getAddress, isAddress, isHex, recoverTypedDataAddress, type Address, type Hex, type LocalAccount } from "viem";
-import { randomId, voucherDomain, voucherTypes } from "./qagent";
+import { randomId, voucherDomain, voucherMessage, voucherTypes } from "./qagent";
 import { hexToBytes, sha256, stringToHex, toHex } from "viem";
 import { decodeWebAuthnSig, encodeWebAuthnSig, verifyPasskeyVoucher, voucherDigest } from "./passkey";
 
@@ -25,6 +25,9 @@ export interface Voucher {
   issuedAt: number;
   /** The line this voucher draws on (QAgentVault.lines(merchant).id). */
   lineId: number;
+  /** EIP-3009 window: the vault redeems it only while validAfter < block.timestamp < validBefore. */
+  validAfter: number;
+  validBefore: number;
   signature: Hex;
 }
 
@@ -43,13 +46,47 @@ export interface CachedLine {
   fetchedAt: number;
 }
 
-/** A voucher the merchant has accepted and not yet seen settle on-chain. */
+/**
+ * Where an offline authorization is in its life, store-and-forward style:
+ *   signed (rider's phone) → queued (merchant accepted, stored) → relayed (transaction sent)
+ *   → settled (the vault paid). Or it ends as expired (its validBefore passed while queued) or
+ *   rejected (the relayer or the vault refused it).
+ */
+export type SettlementStatus = "signed" | "queued" | "relayed" | "settled" | "expired" | "rejected";
+export const SETTLEMENT_STEPS = ["signed", "queued", "relayed", "settled"] as const;
+
+/** A voucher the merchant has accepted, and how far it has got. */
 export interface AcceptedVoucher {
   voucher: Voucher;
   acceptedAt: number;
-  status: "pending" | "redeemed" | "failed";
+  status: Exclude<SettlementStatus, "signed">;
   txHash?: Hex;
+  /** Why it was rejected, or why the last try to redeem it failed (it stays queued). */
   error?: string;
+}
+
+/** Still counts against the line: accepted, not settled, not dead. */
+export const isOutstanding = (a: AcceptedVoucher) => a.status === "queued" || a.status === "relayed";
+
+/**
+ * Accepted vouchers as saved by any version of the app. Older versions used
+ * pending / redeemed / failed; those map to queued / settled / rejected.
+ */
+export function migrateAccepted(list: unknown): AcceptedVoucher[] {
+  if (!Array.isArray(list)) return [];
+  const legacy: Record<string, AcceptedVoucher["status"]> = { pending: "queued", redeemed: "settled", failed: "rejected" };
+  return list
+    .filter((a): a is AcceptedVoucher => Boolean(a && typeof a === "object" && (a as AcceptedVoucher).voucher))
+    .map((a) => ({ ...a, status: legacy[a.status as string] ?? a.status }));
+}
+
+/**
+ * The status to show right now: a queued voucher whose window has closed is expired, even if no
+ * one has written that down yet. (A relayed one may still settle: its transaction was sent in time.)
+ */
+export function currentStatus(a: AcceptedVoucher, now: number): AcceptedVoucher["status"] {
+  if (a.status === "queued" && typeof a.voucher.validBefore === "number" && now >= a.voucher.validBefore) return "expired";
+  return a.status;
 }
 
 const PREFIX = "qav1.";
@@ -57,19 +94,50 @@ const PREFIX = "qav1.";
 /** Leave this long before the line expires to get back online and redeem. */
 export const REDEEM_MARGIN_SECONDS = 6 * 3600;
 
-export async function signVoucher(
-  issuer: LocalAccount,
-  args: { chainId: number; vault: Address; merchant: Address; amount: bigint; lineId: number; now?: number },
-): Promise<Voucher> {
-  const issuedAt = args.now ?? Math.floor(Date.now() / 1000);
-  const voucherId = randomId();
+/** How far a phone's clock may be ahead before a voucher counts as dated in the future. */
+const CLOCK_SKEW_SECONDS = 600;
+
+export interface SignVoucherArgs {
+  chainId: number;
+  vault: Address;
+  merchant: Address;
+  amount: bigint;
+  lineId: number;
+  /**
+   * Last moment (exclusive) the vault will redeem it. Use the line's own end (`expiresAt`): a
+   * voucher can't settle after its line ends anyway, and a shorter window only makes the merchant
+   * rush. A rider phone caches it next to the line id.
+   */
+  validBefore: number;
+  /** First moment (exclusive) it can be redeemed. Default 0: right away. */
+  validAfter?: number;
+  now?: number;
+}
+
+/** The unsigned voucher `args` describe, with a fresh random id. */
+export function voucherFields(args: SignVoucherArgs): Omit<Voucher, "signature"> {
+  return {
+    chainId: args.chainId,
+    vault: args.vault,
+    merchant: args.merchant,
+    amount: args.amount,
+    voucherId: randomId(),
+    issuedAt: args.now ?? Math.floor(Date.now() / 1000),
+    lineId: args.lineId,
+    validAfter: args.validAfter ?? 0,
+    validBefore: args.validBefore,
+  };
+}
+
+export async function signVoucher(issuer: LocalAccount, args: SignVoucherArgs): Promise<Voucher> {
+  const base = voucherFields(args);
   const signature = await issuer.signTypedData({
-    domain: voucherDomain(args.chainId, args.vault),
+    domain: voucherDomain(base.chainId, base.vault),
     types: voucherTypes,
     primaryType: "Voucher",
-    message: { merchant: args.merchant, amount: args.amount, voucherId, issuedAt: BigInt(issuedAt), lineId: BigInt(args.lineId) },
+    message: voucherMessage(base),
   });
-  return { chainId: args.chainId, vault: args.vault, merchant: args.merchant, amount: args.amount, voucherId, issuedAt, lineId: args.lineId, signature };
+  return { ...base, signature };
 }
 
 function b64url(s: string): string {
@@ -82,7 +150,7 @@ function unb64url(s: string): string {
 
 /** Compact text form, for a QR code or a message. */
 export function encodeVoucher(v: Voucher): string {
-  const base = { c: v.chainId, v: v.vault, m: v.merchant, a: v.amount.toString(), i: v.voucherId, t: v.issuedAt, l: v.lineId };
+  const base = { c: v.chainId, v: v.vault, m: v.merchant, a: v.amount.toString(), i: v.voucherId, t: v.issuedAt, l: v.lineId, va: v.validAfter, vb: v.validBefore };
   // A passkey signature is ABI-encoded for the contract. In the text form, carry only what can't be
   // rebuilt, so the QR code stays easy to scan: the rpId hash comes from the origin's host, and the
   // challenge is the voucher's own digest.
@@ -145,6 +213,8 @@ function passkeySigFromText(o: Record<string, unknown>, v: Omit<Voucher, "signat
 
 export class VoucherFormatError extends Error {}
 
+const isUint64 = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+
 export function decodeVoucher(code: string): Voucher {
   const trimmed = code.trim();
   if (!trimmed.startsWith(PREFIX)) throw new VoucherFormatError("This isn't a QAgent voucher.");
@@ -161,8 +231,15 @@ export function decodeVoucher(code: string): Voucher {
     typeof o.a === "string" && /^\d{1,30}$/.test(o.a) &&
     typeof o.i === "string" && isHex(o.i) && o.i.length === 66 &&
     typeof o.t === "number" &&
-    typeof o.l === "number" && Number.isSafeInteger(o.l) && o.l > 0;
-  if (!ok) throw new VoucherFormatError("The voucher is damaged. Scan it again.");
+    typeof o.l === "number" && Number.isSafeInteger(o.l) && o.l > 0 &&
+    isUint64(o.va) && isUint64(o.vb);
+  if (!ok) {
+    // Signed before vouchers carried a validity window: the vault can't redeem those any more.
+    if (o.va === undefined && o.vb === undefined && typeof o.i === "string") {
+      throw new VoucherFormatError("This voucher was made by an older version of the app. Ask the rider to sign a new one.");
+    }
+    throw new VoucherFormatError("The voucher is damaged. Scan it again.");
+  }
   const fields = {
     chainId: o.c as number,
     vault: getAddress(o.v as string),
@@ -171,6 +248,8 @@ export function decodeVoucher(code: string): Voucher {
     voucherId: o.i as Hex,
     issuedAt: o.t as number,
     lineId: o.l as number,
+    validAfter: o.va as number,
+    validBefore: o.vb as number,
   };
   const signature = o.p !== undefined || o.w !== undefined ? passkeySigFromText(o, fields) : typeof o.s === "string" && isHex(o.s) ? o.s : null;
   if (!signature) throw new VoucherFormatError("The voucher is damaged. Scan it again.");
@@ -182,7 +261,7 @@ export async function voucherSigner(v: Voucher): Promise<Address> {
     domain: voucherDomain(v.chainId, v.vault),
     types: voucherTypes,
     primaryType: "Voucher",
-    message: { merchant: v.merchant, amount: v.amount, voucherId: v.voucherId, issuedAt: BigInt(v.issuedAt), lineId: BigInt(v.lineId) },
+    message: voucherMessage(v),
     signature: v.signature,
   });
 }
@@ -190,7 +269,7 @@ export async function voucherSigner(v: Voucher): Promise<Address> {
 /** How much the merchant can still safely accept on its cached line. */
 export function spendableOffline(line: CachedLine, accepted: AcceptedVoucher[]): bigint {
   const pending = accepted
-    .filter((a) => a.status === "pending")
+    .filter(isOutstanding)
     .reduce((sum, a) => sum + a.voucher.amount, 0n);
   const left = line.limit - line.redeemed - pending;
   return left > 0n ? left : 0n;
@@ -219,7 +298,14 @@ export async function checkVoucherOffline(
   if (now > line.expiresAt - REDEEM_MARGIN_SECONDS) {
     return { ok: false, reason: "The credit line ends too soon to redeem this voucher safely." };
   }
-  if (v.issuedAt > now + 600) return { ok: false, reason: "The voucher is dated in the future. Check the rider's phone clock." };
+  if (v.issuedAt > now + CLOCK_SKEW_SECONDS) return { ok: false, reason: "The voucher is dated in the future. Check the rider's phone clock." };
+  if (v.validBefore <= v.validAfter) return { ok: false, reason: "The voucher's time window is empty, so it can never be redeemed." };
+  if (v.validAfter > now + CLOCK_SKEW_SECONDS) {
+    return { ok: false, reason: "This voucher only becomes valid later. Ask the rider for one that is valid now." };
+  }
+  if (now >= v.validBefore - REDEEM_MARGIN_SECONDS) {
+    return { ok: false, reason: "This voucher expires too soon to redeem safely. Ask the rider to sign a new one." };
+  }
   if (accepted.some((a) => a.voucher.voucherId.toLowerCase() === v.voucherId.toLowerCase())) {
     return { ok: false, reason: "You already accepted this voucher." };
   }
@@ -244,8 +330,20 @@ export async function checkVoucherOffline(
 
 /** Arguments for QAgentVault.redeem(). */
 export function redeemArgs(v: Voucher) {
-  return [
-    { merchant: v.merchant, amount: v.amount, voucherId: v.voucherId, issuedAt: BigInt(v.issuedAt), lineId: BigInt(v.lineId) },
-    v.signature,
-  ] as const;
+  return [voucherMessage(v), v.signature] as const;
+}
+
+/**
+ * Arguments for QAgentVault.redeemBatch(): settle a merchant's whole queue in one transaction.
+ * A voucher that fails on-chain is skipped (event SettlementRejected) without sinking the rest.
+ */
+export function redeemBatchArgs(vs: readonly Voucher[]) {
+  return [vs.map(voucherMessage), vs.map((v) => v.signature)] as const;
+}
+
+/** Whether the vault would still accept the voucher's window at `now` (unix seconds). */
+export function voucherWindowState(v: Pick<Voucher, "validAfter" | "validBefore">, now: number): "early" | "open" | "expired" {
+  if (now <= v.validAfter) return "early";
+  if (now >= v.validBefore) return "expired";
+  return "open";
 }

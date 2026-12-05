@@ -18,7 +18,7 @@ import {
   type Hex,
   type PublicClient,
 } from "viem";
-import { APPROVAL_TTL_SECONDS, payeeNameHash, qagentVaultAbi, REQUEST_STATUS } from "@aevum-kit/aevum";
+import { APPROVAL_TTL_SECONDS, payeeNameHash, qagentVaultAbi, REQUEST_STATUS, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { log, setStatus, type Database, type InvoiceRow } from "./db";
 import { manageLines, type LineTickResult } from "./lines";
 import { payDigest, type Signer } from "./signer";
@@ -46,7 +46,7 @@ export interface TickResult {
 const LOCK_TTL = 50;
 const STUCK_AFTER = 180;
 
-const fmt = (units: string | bigint) => `${formatUnits(BigInt(units), 6)} tUSD8`;
+const fmt = (units: string | bigint) => `${formatUnits(BigInt(units), TUSD8_DECIMALS)} tUSD8`;
 
 async function takeLock(db: Database, now: number): Promise<string | null> {
   const token = crypto.randomUUID();

@@ -49,6 +49,10 @@ printf '%s' "$PW" > "$PWFILE"; unset PW
 read -rsp "Agent ADMIN_TOKEN: " ADMIN_TOKEN; echo
 echo
 
+# tUSD8 has 6 decimals (TUSD8_DECIMALS in packages/aevum/src/contracts.ts).
+DEC=6
+units() { awk -v u="$1" -v d="$DEC" 'BEGIN{printf "%.2f", u / (10 ^ d)}'; }
+
 call() { cast call "$V" "$@" --rpc-url "$RPC"; }
 send() {
   local label="$1"; shift
@@ -82,6 +86,11 @@ if [ "$(call "isMerchant(address)(bool)" "$MERCHANT")" = "true" ]; then
 else
   send "merchant approved" "setMerchant(address,bool)" "$MERCHANT" true
 fi
+if [ "$(call "issuerRevoked(address)(bool)" "$RIDER")" = "true" ]; then
+  echo "  ✗ rider key $RIDER was revoked on this vault (lost or compromised phone) and can't be approved again."
+  echo "    Make a new key or passkey on /rider and use that as RIDER."
+  exit 1
+fi
 if [ "$(call "isIssuer(address)(bool)" "$RIDER")" = "true" ]; then
   echo "  · rider already approved"
 else
@@ -107,7 +116,7 @@ for _ in $(seq 1 36); do
   limit="$(sed -n 3p <<<"$line" | awk '{print $1}')"
   if [ "$limit" != "0" ]; then
     id="$(sed -n 5p <<<"$line" | awk '{print $1}')"
-    echo "  ✓ line #$id is open: $(awk "BEGIN{printf \"%.2f\", $limit/1e6}") tUSD8 reserved for this merchant"
+    echo "  ✓ line #$id is open: $(units "$limit") tUSD8 reserved for this merchant"
     echo
     echo "Next, on the phones:"
     echo "  merchant: /merchant → enter $MERCHANT → Save line to this phone"

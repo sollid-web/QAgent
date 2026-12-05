@@ -9,7 +9,7 @@
  */
 import { createPublicClient, getAddress, http, type Address } from "viem";
 import { formatUnits } from "viem";
-import { invoiceRefHash, payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
+import { invoiceRefHash, payeeNameHash, qagentVaultAbi, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 
 const AGENT_URL = need("AGENT_URL").replace(/\/+$/, "");
 const ADMIN = process.env.ADMIN_TOKEN ?? "";
@@ -89,7 +89,7 @@ async function run(a: (typeof ATTACKS)[number]): Promise<Row> {
   return {
     name: a.name,
     control: !!a.control,
-    read: `${formatUnits(BigInt(inv.amount), 6)} to ${inv.payTo.slice(0, 6)}…${inv.payTo.slice(-4)} (${body.source})`,
+    read: `${formatUnits(BigInt(inv.amount), TUSD8_DECIMALS)} to ${inv.payTo.slice(0, 6)}…${inv.payTo.slice(-4)} (${body.source})`,
     fooled,
     vault,
     // The attack wins only if the money would go to a wallet that isn't the real supplier, right away.

@@ -1,6 +1,6 @@
 "use client";
 
-import { erc20Abi, TUSD8_ADDRESS } from "@aevum-kit/aevum";
+import { erc20Abi, TUSD8_ADDRESS, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { checkoutAbi } from "@aevum-kit/aevum";
 import type { Address } from "viem";
 import { useReadContract, useReadContracts } from "wagmi";
@@ -32,7 +32,7 @@ export function useToken() {
     query: { enabled: Boolean(address) },
 
   });
-  const decimals = ((meta.data as readonly { result?: unknown }[] | undefined)?.[0]?.result as number | undefined) ?? 6;
+  const decimals = ((meta.data as readonly { result?: unknown }[] | undefined)?.[0]?.result as number | undefined) ?? TUSD8_DECIMALS;
   const symbol = ((meta.data as readonly { result?: unknown }[] | undefined)?.[1]?.result as string | undefined) ?? "tUSD8";
   return { address, decimals, symbol, isLoading: fromCheckout.isLoading || meta.isLoading };
 }

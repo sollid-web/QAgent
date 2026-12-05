@@ -1,7 +1,43 @@
 import { qagentVaultAbi } from "@aevum-kit/aevum";
-import { decodeEventLog, type Address, type Hex } from "viem";
+import { decodeEventLog, toFunctionSelector, type Address, type Hex } from "viem";
 import { short } from "@/lib/order";
 import { fmt } from "@/lib/qagent";
+
+/** Vault custom errors by 4-byte selector, to name the reason in SettlementRejected. */
+const errorBySelector = new Map(
+  qagentVaultAbi.filter((x) => x.type === "error").map((x) => [toFunctionSelector(x as never), (x as { name: string }).name] as const),
+);
+const ERROR_WORDS: Record<string, string> = {
+  Expired: "its time window had closed",
+  NotYetValid: "it wasn't valid yet",
+  VoucherAlreadyUsed: "it was already redeemed",
+  RefAlreadyUsed: "that invoice was already paid",
+  WrongIssuer: "it wasn't signed by the line's rider",
+  BadPasskeySignature: "the passkey signature didn't check out",
+  OverLine: "it was over the line's limit",
+  LineExpired: "the line had ended",
+  LineNotOpen: "the merchant had no open line",
+  WrongLine: "it was for another line",
+  NotAgent: "it wasn't signed by an agent",
+  Paused: "agent payments were paused",
+  OverDailyCap: "it was over the daily cap",
+  OverPayeeDailyCap: "it was over the payee's daily cap",
+  OverPerPaymentCap: "it was over the per-payment cap",
+  UnknownPayee: "the payee isn't registered",
+  PayeeNameMismatch: "the payee name didn't match",
+  InsufficientFree: "the vault didn't have enough free tUSD8",
+};
+/** "Expired", "OverLine"… for a selector, or the raw selector if it isn't one of the vault's. */
+export function vaultErrorName(selector: Hex): string {
+  if (/^0x0{8}$/.test(selector)) return "no reason given";
+  return errorBySelector.get(selector.toLowerCase() as Hex) ?? selector;
+}
+
+/** Why the vault skipped an item in a batch, as a sentence ("Not settled: its time window had closed."). */
+export function rejectionReason(selector: Hex): string {
+  const name = vaultErrorName(selector);
+  return `Not settled: ${ERROR_WORDS[name] ?? name}.`;
+}
 
 /** One vault event, in words. */
 export interface Item {
@@ -66,6 +102,18 @@ export function describeVaultLog(r: Raw, agentish: (a: Address) => string): Item
     case "OwnerProposed":
     case "OwnerChanged":
       return { ...base, kind: "safety", text: ev.eventName === "OwnerProposed" ? `New owner proposed: ${short(a.pendingOwner)}` : `Owner is now ${short(a.owner)}` };
+    case "IssuerRevoked":
+      return { ...base, kind: "safety", text: `Owner permanently revoked rider key ${short(a.issuer)} (no new lines; its open line still pays out)` };
+    case "PaymentRelayed":
+      return {
+        ...base,
+        kind: "pay",
+        text: `${short(a.relayer)} relayed a payment signed offline by ${agentish(a.agent)}${a.requestId > 0n ? ` (waiting for approval as request #${a.requestId - 1n})` : ""}`,
+      };
+    case "SettlementRejected": {
+      const name = vaultErrorName(a.errorSelector);
+      return { ...base, kind: "safety", text: `The vault skipped a queued item (${short(a.key)}): ${ERROR_WORDS[name] ?? name}` };
+    }
     default:
       return null;
   }
