@@ -380,6 +380,12 @@ function Invoices() {
 
 type Group = { key: string; items: AgentLog[] };
 
+/** Library errors carry request dumps; people need the first sentence. */
+function plain(detail: string): string {
+  const cut = detail.split(/\s(?:URL:|Request body:|Raw Call Arguments:|Contract Call:|Docs:|Details:|Version:)/)[0];
+  return cut.length > 220 ? `${cut.slice(0, 217)}…` : cut;
+}
+
 /** One card per invoice (READ → POLICY → SIGN → EXEC), single entries for everything else. */
 function groupLog(rows: AgentLog[]): Group[] {
   const out: Group[] = [];
@@ -394,7 +400,10 @@ function groupLog(rows: AgentLog[]): Group[] {
       const ng = { key: `i${l.invoice_id}`, items: [l] };
       byInvoice.set(l.invoice_id, ng);
       out.push(ng);
-    } else if (l.kind !== "TICK") {
+    } else if (l.kind !== "TICK" && l.kind !== "CONFIG") {
+      // Repeats of the same problem (say, the RPC timing out every minute) show once.
+      const prev = out[out.length - 1];
+      if (prev && prev.items.length === 1 && prev.items[0].kind === l.kind && prev.items[0].title === l.title && prev.items[0].invoice_id == null) continue;
       out.push({ key: `l${l.id}`, items: [l] });
     }
   }
@@ -434,7 +443,7 @@ function Feed() {
                 <span className={`status-pill ${out.tone}`}>{out.label}</span>
                 <span className="proof-title">{head.title}</span>
                 <span className="proof-meta">
-                  {head.detail && <span>{head.detail}</span>}
+                  {head.detail && <span className="proof-detail">{plain(head.detail)}</span>}
                   <span>
                     {ago(latest.ts)}
                     {g.items.length > 1 ? ` · ${g.items.length} steps` : ""}
@@ -447,7 +456,7 @@ function Feed() {
                     <span className={`kind ${l.kind}`}>{l.kind}</span>
                     <span>
                       {l.title}
-                      {l.detail && <div className="detail">{l.detail}</div>}
+                      {l.detail && <div className="detail">{plain(l.detail)}</div>}
                     </span>
                   </li>
                 ))}
