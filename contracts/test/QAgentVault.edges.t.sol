@@ -184,7 +184,7 @@ contract QAgentVaultEdgesTest is Test {
 
     function test_redeemRefusals() public {
         QAgentVault.Voucher memory v =
-            QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "a", issuedAt: 0, lineId: 1});
+            QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "a", issuedAt: 0, lineId: 1, validAfter: 0, validBefore: type(uint64).max});
         vm.expectRevert(abi.encodeWithSelector(QAgentVault.LineNotOpen.selector, merchant));
         vault.redeem(v, "");
         vm.prank(owner);

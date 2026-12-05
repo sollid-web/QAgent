@@ -39,7 +39,7 @@ contract QAgentVaultPasskeyTest is Test {
     }
 
     function _voucher(uint256 amount, bytes32 id) internal view returns (QAgentVault.Voucher memory) {
-        return QAgentVault.Voucher(merchant, amount, id, uint64(block.timestamp), 1);
+        return QAgentVault.Voucher(merchant, amount, id, uint64(block.timestamp), 1, 0, type(uint64).max);
     }
 
     function _json(bytes32 digest) internal pure returns (string memory) {
@@ -164,7 +164,7 @@ contract QAgentVaultPasskeyTest is Test {
         vm.stopPrank();
         vm.prank(agent);
         vault.openLine(m2, rider, uint128(ONE), uint64(block.timestamp + 1 days));
-        QAgentVault.Voucher memory v = QAgentVault.Voucher(m2, ONE / 2, "a", uint64(block.timestamp), 2);
+        QAgentVault.Voucher memory v = QAgentVault.Voucher(m2, ONE / 2, "a", uint64(block.timestamp), 2, 0, type(uint64).max);
         vault.redeem(v, _signed(v));
         assertEq(token.balanceOf(m2), ONE / 2);
     }

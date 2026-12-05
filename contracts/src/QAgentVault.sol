@@ -91,6 +91,19 @@ contract QAgentVault is EIP712 {
         bytes32 voucherId; // random, chosen by the issuer
         uint64 issuedAt;
         uint64 lineId; // the line this voucher draws on
+        uint64 validAfter; // redeemable only once block.timestamp > validAfter
+        uint64 validBefore; // and only while block.timestamp < validBefore (EIP-3009 semantics)
+    }
+
+    /// @notice A payment an agent key signs offline. Anyone can submit it later (`payBySig`); it
+    ///         goes through exactly the same rules as `pay`. `ref` is the one-time nonce.
+    struct AgentPayment {
+        address payee;
+        bytes32 nameHash;
+        uint256 amount;
+        bytes32 ref;
+        uint64 validAfter;
+        uint64 validBefore;
     }
 
     /// @notice Limits on lines the agent opens or tops up by itself.
@@ -100,8 +113,13 @@ contract QAgentVault is EIP712 {
         uint64 maxDuration; // longest the agent may make a line last, in seconds
     }
 
-    bytes32 public constant VOUCHER_TYPEHASH =
-        keccak256("Voucher(address merchant,uint256 amount,bytes32 voucherId,uint64 issuedAt,uint64 lineId)");
+    bytes32 public constant VOUCHER_TYPEHASH = keccak256(
+        "Voucher(address merchant,uint256 amount,bytes32 voucherId,uint64 issuedAt,uint64 lineId,uint64 validAfter,uint64 validBefore)"
+    );
+
+    bytes32 public constant AGENT_PAYMENT_TYPEHASH = keccak256(
+        "AgentPayment(address payee,bytes32 nameHash,uint256 amount,bytes32 ref,uint64 validAfter,uint64 validBefore)"
+    );
 
     /// @notice A payment waiting for approval can be approved for this long, then it lapses.
     uint256 public constant APPROVAL_TTL = 7 days;
@@ -133,6 +151,10 @@ contract QAgentVault is EIP712 {
     LinePolicy public linePolicy;
     mapping(address merchant => bool) public isMerchant; // approved for agent-opened lines
     mapping(address issuer => bool) public isIssuer; // rider keys approved for agent-opened lines
+    /// @notice Issuer keys the owner has revoked for good (e.g. a lost phone). No new line can be
+    ///         opened for them and their lines can't be raised. Lines already open stay redeemable:
+    ///         that is the merchant's guarantee, and the owner's loss is capped at the line.
+    mapping(address issuer => bool) public issuerRevoked;
 
     /// @notice A rider key that lives in a phone's secure hardware (a passkey, P-256). It never
     ///         leaves the chip, and each voucher needs the rider's fingerprint, face or screen lock.
@@ -183,6 +205,12 @@ contract QAgentVault is EIP712 {
     event VoucherRedeemed(
         address indexed merchant, uint64 indexed lineId, bytes32 indexed voucherId, uint256 amount, address submitter
     );
+    event IssuerRevoked(address indexed issuer);
+    /// @notice An offline-signed agent payment was submitted by `relayer`. `requestId` as `pay`.
+    event PaymentRelayed(bytes32 indexed ref, address indexed agent, address indexed relayer, uint256 requestId);
+    /// @notice A batch item was refused and skipped. `key` is the voucherId or payment ref;
+    ///         `errorSelector` is the custom error it hit (0 if the call gave no reason).
+    event SettlementRejected(bytes32 indexed key, bytes4 errorSelector);
 
     // ─── Errors ─────────────────────────────────────────────────────────────
 
@@ -219,6 +247,11 @@ contract QAgentVault is EIP712 {
     error BadPasskeySignature();
     error VoucherAlreadyUsed(bytes32 voucherId);
     error OverLine(uint256 wouldRedeem, uint256 limit);
+    error NotYetValid(uint256 validAfter);
+    error Expired(uint256 validBefore);
+    error RevokedIssuer(address issuer);
+    error LengthMismatch();
+    error OnlySelf();
 
     // ─── Setup ──────────────────────────────────────────────────────────────
 
@@ -332,8 +365,20 @@ contract QAgentVault is EIP712 {
     /// @notice Rider keys the agent may bind lines to.
     function setIssuer(address issuer, bool allowed) external onlyOwner {
         if (issuer == address(0)) revert ZeroAddress();
+        if (allowed && issuerRevoked[issuer]) revert RevokedIssuer(issuer);
         isIssuer[issuer] = allowed;
         emit IssuerSet(issuer, allowed);
+    }
+
+    /// @notice Permanently revoke an issuer key (lost or compromised phone). Blocks new lines and
+    ///         line top-ups for it, by the owner and the agent alike. Its open line, if any, stays
+    ///         redeemable until it expires: merchants accepted vouchers against it in good faith.
+    function revokeIssuer(address issuer) external onlyOwner {
+        if (issuer == address(0)) revert ZeroAddress();
+        issuerRevoked[issuer] = true;
+        isIssuer[issuer] = false;
+        emit IssuerSet(issuer, false);
+        emit IssuerRevoked(issuer);
     }
 
     /// @notice The issuer address of a passkey: the last 20 bytes of keccak256(x, y). No ECDSA key
@@ -393,6 +438,40 @@ contract QAgentVault is EIP712 {
         onlyAgent
         returns (uint256 requestId)
     {
+        return _pay(msg.sender, payee, nameHash, amount, ref);
+    }
+
+    function agentPaymentDigest(AgentPayment calldata p) public view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(AGENT_PAYMENT_TYPEHASH, p.payee, p.nameHash, p.amount, p.ref, p.validAfter, p.validBefore)
+            )
+        );
+    }
+
+    /// @notice Submit a payment an agent key signed offline. Anyone can relay it; the signer must
+    ///         still be an agent, the vault must not be paused, and every `pay` rule applies.
+    ///         `ref` is the nonce: a signed payment settles at most once, and only inside its window.
+    /// @return requestId as `pay`.
+    function payBySig(AgentPayment calldata p, bytes calldata signature) external returns (uint256 requestId) {
+        return _payBySig(p, signature, msg.sender);
+    }
+
+    function _payBySig(AgentPayment calldata p, bytes calldata signature, address relayer)
+        private
+        returns (uint256 requestId)
+    {
+        _checkWindow(p.validAfter, p.validBefore);
+        address agent = ECDSA.recover(agentPaymentDigest(p), signature);
+        if (!isAgent[agent]) revert NotAgent();
+        requestId = _pay(agent, p.payee, p.nameHash, p.amount, p.ref);
+        emit PaymentRelayed(p.ref, agent, relayer, requestId);
+    }
+
+    function _pay(address agent, address payee, bytes32 nameHash, uint256 amount, bytes32 ref)
+        private
+        returns (uint256 requestId)
+    {
         if (paused) revert Paused();
         if (amount == 0) revert ZeroAmount();
         Payee memory p = payees[payee];
@@ -419,7 +498,7 @@ contract QAgentVault is EIP712 {
 
         _spend(payee, p.dailyCap, amount, true);
         token.safeTransfer(payee, amount);
-        emit Paid(payee, amount, ref, msg.sender);
+        emit Paid(payee, amount, ref, agent);
         return 0;
     }
 
@@ -486,6 +565,7 @@ contract QAgentVault is EIP712 {
         if (limit == 0) revert ZeroAmount();
         if (expiresAt <= block.timestamp) revert BadExpiry();
         if (lines[merchant].limit != 0) revert LineActive(merchant);
+        if (issuerRevoked[issuer]) revert RevokedIssuer(issuer);
         if (byAgent) {
             if (!isMerchant[merchant]) revert MerchantNotApproved(merchant);
             if (!isIssuer[issuer]) revert IssuerNotApproved(issuer);
@@ -508,6 +588,7 @@ contract QAgentVault is EIP712 {
         if (l.limit == 0) revert LineNotOpen(merchant);
         if (block.timestamp > l.expiresAt) revert LineExpired(merchant);
         if (newLimit < l.limit || newExpiresAt < l.expiresAt) revert LineCannotShrink();
+        if (issuerRevoked[l.issuer]) revert RevokedIssuer(l.issuer);
         uint256 extra = newLimit - l.limit;
         if (byAgent) {
             if (!l.byAgent) revert NotAgentLine(merchant);
@@ -540,18 +621,85 @@ contract QAgentVault is EIP712 {
 
     function voucherDigest(Voucher calldata v) public view returns (bytes32) {
         return _hashTypedDataV4(
-            keccak256(abi.encode(VOUCHER_TYPEHASH, v.merchant, v.amount, v.voucherId, v.issuedAt, v.lineId))
+            keccak256(
+                abi.encode(
+                    VOUCHER_TYPEHASH, v.merchant, v.amount, v.voucherId, v.issuedAt, v.lineId, v.validAfter, v.validBefore
+                )
+            )
         );
     }
 
     /// @notice Redeem a signed voucher. Anyone can submit it (the merchant, a relayer, the issuer
     ///         once back online); the money always goes to `v.merchant`.
     function redeem(Voucher calldata v, bytes calldata signature) external {
+        _redeem(v, signature, msg.sender);
+    }
+
+    // ─── Store-and-forward batches ──────────────────────────────────────────
+
+    /// @notice Settle a queue of vouchers in one transaction. A voucher that fails (expired, used,
+    ///         over the line...) is skipped with `SettlementRejected` instead of sinking the batch.
+    /// @return settled how many were redeemed.
+    function redeemBatch(Voucher[] calldata vs, bytes[] calldata signatures) external returns (uint256 settled) {
+        if (vs.length != signatures.length) revert LengthMismatch();
+        for (uint256 i; i < vs.length; ++i) {
+            try this.settleVoucher(vs[i], signatures[i], msg.sender) {
+                ++settled;
+            } catch (bytes memory reason) {
+                emit SettlementRejected(vs[i].voucherId, _selector(reason));
+            }
+        }
+    }
+
+    /// @notice Settle a queue of offline-signed agent payments; failures are skipped as in `redeemBatch`.
+    /// @return settled how many went through (paid, or filed for approval).
+    function payBySigBatch(AgentPayment[] calldata ps, bytes[] calldata signatures)
+        external
+        returns (uint256 settled)
+    {
+        if (ps.length != signatures.length) revert LengthMismatch();
+        for (uint256 i; i < ps.length; ++i) {
+            try this.settlePayment(ps[i], signatures[i], msg.sender) {
+                ++settled;
+            } catch (bytes memory reason) {
+                emit SettlementRejected(ps[i].ref, _selector(reason));
+            }
+        }
+    }
+
+    /// @dev Only callable by the vault itself, from a batch: it lets one item revert on its own.
+    function settleVoucher(Voucher calldata v, bytes calldata signature, address submitter) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _redeem(v, signature, submitter);
+    }
+
+    /// @dev Only callable by the vault itself, from a batch.
+    function settlePayment(AgentPayment calldata p, bytes calldata signature, address relayer) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _payBySig(p, signature, relayer);
+    }
+
+    function _selector(bytes memory reason) private pure returns (bytes4 sel) {
+        if (reason.length >= 4) {
+            assembly {
+                sel := mload(add(reason, 32))
+            }
+        }
+    }
+
+    /// @dev EIP-3009 window: valid strictly after `validAfter` and strictly before `validBefore`.
+    function _checkWindow(uint256 validAfter, uint256 validBefore) private view {
+        if (block.timestamp <= validAfter) revert NotYetValid(validAfter);
+        if (block.timestamp >= validBefore) revert Expired(validBefore);
+    }
+
+    function _redeem(Voucher calldata v, bytes calldata signature, address submitter) private {
         Line storage l = lines[v.merchant];
         if (l.limit == 0) revert LineNotOpen(v.merchant);
         if (v.lineId != l.id) revert WrongLine(v.lineId, l.id);
         if (block.timestamp > l.expiresAt) revert LineExpired(v.merchant);
         if (v.amount == 0) revert ZeroAmount();
+        _checkWindow(v.validAfter, v.validBefore);
         Passkey memory k = passkeys[l.issuer];
         if (k.x != 0) {
             if (!verifyPasskey(voucherDigest(v), signature, k.x, k.y)) revert BadPasskeySignature();
@@ -568,7 +716,7 @@ contract QAgentVault is EIP712 {
         reserved -= v.amount;
         if (l.byAgent) agentReserved -= v.amount;
         token.safeTransfer(v.merchant, v.amount);
-        emit VoucherRedeemed(v.merchant, l.id, v.voucherId, v.amount, msg.sender);
+        emit VoucherRedeemed(v.merchant, l.id, v.voucherId, v.amount, submitter);
     }
 
     /// @notice Check a WebAuthn (passkey) signature over `digest`.

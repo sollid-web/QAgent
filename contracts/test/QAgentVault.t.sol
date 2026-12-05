@@ -171,7 +171,9 @@ contract QAgentVaultTest is Test {
             amount: amount,
             voucherId: id,
             issuedAt: uint64(block.timestamp),
-            lineId: _lineId(merchant)
+            lineId: _lineId(merchant),
+            validAfter: 0,
+            validBefore: type(uint64).max
         });
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(issuerKey, vault.voucherDigest(v));
         sig = abi.encodePacked(r, s, vv);
@@ -223,7 +225,7 @@ contract QAgentVaultTest is Test {
         _openLine(uint128(100 * ONE));
         (, uint256 otherKey) = makeAddrAndKey("thief");
         QAgentVault.Voucher memory v =
-            QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "x", issuedAt: 1, lineId: _lineId(merchant)});
+            QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "x", issuedAt: 1, lineId: _lineId(merchant), validAfter: 0, validBefore: type(uint64).max});
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(otherKey, vault.voucherDigest(v));
         vm.expectRevert();
         vault.redeem(v, abi.encodePacked(r, s, vv));

@@ -17,6 +17,7 @@ contract VaultHandler is Test {
     address public attacker = makeAddr("attacker");
     address public issuer;
     uint256 internal issuerKey;
+    uint256 internal agentKey;
     address internal payee = makeAddr("payee");
     bytes32 internal constant NAME = keccak256("PAYEE LTD");
 
@@ -37,6 +38,9 @@ contract VaultHandler is Test {
         agent = agent_;
         issuer = issuer_;
         issuerKey = issuerKey_;
+        address a;
+        (a, agentKey) = makeAddrAndKey("agent");
+        require(a == agent_, "agent key");
         merchants = [makeAddr("m0"), makeAddr("m1"), makeAddr("m2")];
         vm.prank(owner);
         vault.setPayee(payee, NAME, 0, true);
@@ -118,6 +122,33 @@ contract VaultHandler is Test {
         calls++;
     }
 
+    /// The agent signs offline; an untrusted relayer submits it, possibly late or early.
+    function relayAgentPayment(uint256 amount, uint256 startOffset, uint256 length, bool forged) external {
+        amount = bound(amount, 1, 600e6);
+        startOffset = bound(startOffset, 0, 2 hours);
+        length = bound(length, 0, 4 hours);
+        QAgentVault.AgentPayment memory p = QAgentVault.AgentPayment({
+            payee: forged ? attacker : payee,
+            nameHash: NAME,
+            amount: amount,
+            ref: keccak256(abi.encode("sig", nonce++)),
+            validAfter: uint64(block.timestamp - 1 + startOffset),
+            validBefore: uint64(block.timestamp + startOffset + length)
+        });
+        uint256 key = forged ? uint256(keccak256("attacker-key")) : agentKey;
+        (uint8 vv, bytes32 r, bytes32 s) = vm.sign(key, vault.agentPaymentDigest(p));
+        uint256 before = token.balanceOf(payee);
+        vm.prank(attacker);
+        try vault.payBySig(p, abi.encodePacked(r, s, vv)) returns (uint256 requestId) {
+            if (requestId == 0) {
+                uint256 day = block.timestamp / 1 days;
+                ghostAgentDirectSpend[day] += token.balanceOf(payee) - before;
+                if (day > ghostMaxDay) ghostMaxDay = day;
+            }
+        } catch {}
+        calls++;
+    }
+
     function agentOpenLine(uint256 seed, uint256 limit, uint256 duration) external {
         limit = bound(limit, 1, 120e6);
         duration = bound(duration, 1, 5 days);
@@ -142,13 +173,42 @@ contract VaultHandler is Test {
 
     // ── rider, merchant, relayer ──────────────────────────
 
+    /// A merchant's queued vouchers, settled in one batch by an untrusted relayer.
+    function redeemBatch(uint256 seed, uint256 a1, uint256 a2, bool dup) external {
+        address m = _m(seed);
+        (,,,, uint64 lineId,) = vault.lines(m);
+        QAgentVault.Voucher[] memory vs = new QAgentVault.Voucher[](2);
+        bytes[] memory sigs = new bytes[](2);
+        uint256[2] memory amts = [bound(a1, 1, 150e6), bound(a2, 1, 150e6)];
+        bytes32 id0 = keccak256(abi.encode("b", nonce++));
+        for (uint256 i; i < 2; i++) {
+            vs[i] = QAgentVault.Voucher({
+                merchant: m,
+                amount: amts[i],
+                voucherId: (dup && i == 1) ? id0 : keccak256(abi.encode("b", nonce++, i)),
+                issuedAt: uint64(block.timestamp),
+                lineId: lineId,
+                validAfter: 0,
+                validBefore: uint64(block.timestamp + 1 days)
+            });
+            if (i == 0) vs[0].voucherId = id0;
+            (uint8 vv, bytes32 r, bytes32 s) = vm.sign(issuerKey, vault.voucherDigest(vs[i]));
+            sigs[i] = abi.encodePacked(r, s, vv);
+        }
+        uint256 before = token.balanceOf(m);
+        vm.prank(attacker);
+        vault.redeemBatch(vs, sigs); // never reverts as a whole
+        ghostVoucherPaid[m] += token.balanceOf(m) - before;
+        calls++;
+    }
+
     function redeem(uint256 seed, uint256 amount, bool reuse) external {
         address m = _m(seed);
         (,,,, uint64 lineId,) = vault.lines(m);
         amount = bound(amount, 1, 150e6);
         bytes32 id = reuse ? bytes32(uint256(1)) : keccak256(abi.encode("v", nonce++));
         QAgentVault.Voucher memory v =
-            QAgentVault.Voucher({merchant: m, amount: amount, voucherId: id, issuedAt: uint64(block.timestamp), lineId: lineId});
+            QAgentVault.Voucher({merchant: m, amount: amount, voucherId: id, issuedAt: uint64(block.timestamp), lineId: lineId, validAfter: 0, validBefore: type(uint64).max});
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(issuerKey, vault.voucherDigest(v));
         uint256 before = token.balanceOf(m);
         vm.prank(attacker); // relayers are untrusted; the money must still go to the merchant
@@ -186,7 +246,7 @@ contract VaultHandler is Test {
             (address m,) = (_m(amount), 0);
             (,,,, uint64 lineId,) = vault.lines(m);
             QAgentVault.Voucher memory v =
-                QAgentVault.Voucher({merchant: m, amount: amount, voucherId: bytes32(amount), issuedAt: 0, lineId: lineId});
+                QAgentVault.Voucher({merchant: m, amount: amount, voucherId: bytes32(amount), issuedAt: 0, lineId: lineId, validAfter: 0, validBefore: type(uint64).max});
             (uint8 vv, bytes32 r, bytes32 s) = vm.sign(uint256(keccak256("attacker-key")), vault.voucherDigest(v));
             try vault.redeem(v, abi.encodePacked(r, s, vv)) {} catch {}
         }
