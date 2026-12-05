@@ -99,6 +99,7 @@ export function useVaultAction() {
   const { net } = useNetwork();
   const client = usePublicClient({ chainId: net.chain.id });
   const { writeContractAsync } = useWriteContract();
+  const { address: from } = useAccount();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<ExplainedError | null>(null);
@@ -110,6 +111,11 @@ export function useVaultAction() {
     setError(null);
     let sent: `0x${string}` | null = null;
     try {
+      // Dry-run first: the vault's own error (RevokedIssuer, InsufficientFree, …) comes back by name,
+      // and a transaction that would revert never costs the owner gas.
+      if (from) {
+        await client.simulateContract({ account: from, address: net.vault, abi: qagentVaultAbi, functionName: functionName as never, args: args as never } as never);
+      }
       const hash = await writeContractAsync({
         address: net.vault,
         abi: qagentVaultAbi,

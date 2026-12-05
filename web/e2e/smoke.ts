@@ -1,0 +1,285 @@
+/**
+ * Browser smoke pass on a local chain: the four checks before going live.
+ *
+ *   ./scripts/smoke.sh            (starts anvil, deploys, builds the web app, runs this, cleans up)
+ *
+ * Or, with anvil on :8545 (vault deployed by `make deploy-vault-local`) and the app on :3100:
+ *   cd web && npx tsx e2e/smoke.ts
+ *
+ * 1. Merchant: batch redemption (chunks of 20 → one tx each), settled/already/refused/expired states, tx links.
+ * 2. Network: the once-per-session switch prompt and the "Switch to …" button, with a mock wallet.
+ * 3. /try: "Load Sample Offline Authorization" → lifecycle, digest match, simulation labels, payload inspector.
+ * 4. Rules: two-step "Revoke rider key permanently", the revoked state, and an error with its faucet link.
+ */
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import {
+  createPublicClient,
+  createWalletClient,
+  getAddress,
+  http,
+  parseAbi,
+  type Address,
+  type Hex,
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { foundry } from "viem/chains";
+import { encodeVoucher, qagentVaultAbi, randomId, signVoucher } from "@aevum-kit/aevum";
+
+const BASE = process.env.BASE_URL ?? "http://localhost:3100";
+const RPC = process.env.RPC ?? "http://127.0.0.1:8545";
+const VAULT = getAddress(process.env.VAULT ?? "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512");
+const TOKEN = getAddress(process.env.TOKEN ?? "0x5FbDB2315678afecb367f032d93F642f64180aa3");
+const OWNER = getAddress("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"); // anvil 0, unlocked
+const RIDER = privateKeyToAccount("0x4bbbf85ce3377467afe5d46f804f221813b2bb87f24d81f60f1fcdbf7cbf4356"); // anvil 7
+const MERCHANT = getAddress("0xa0Ee7A142d267C1f36714E4a8F75612F20a79720"); // anvil 9
+const CHROME = process.env.CHROME_PATH; // optional: use an installed Chrome instead of Playwright's
+
+const pub = createPublicClient({ chain: foundry, transport: http(RPC) });
+const owner = createWalletClient({ chain: foundry, transport: http(RPC), account: OWNER });
+
+let failures = 0;
+function check(name: string, ok: boolean, detail = "") {
+  if (!ok) failures++;
+  console.log(`  ${ok ? "✓" : "✗"} ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+/** An EIP-1193 wallet in the page: owner account, starts on `startChain`, forwards everything else to anvil. */
+function mockWallet(startChain: number, rejectFirstSwitch: boolean) {
+  return `(() => {
+    const RPC = ${JSON.stringify(RPC)};
+    let chainId = ${startChain};
+    // Decline only the very first switch request (the auto-prompt), even across reloads.
+    let rejectNext = ${rejectFirstSwitch} && !sessionStorage.getItem("mock:declined");
+    const listeners = {};
+    window.__switchCalls = 0;
+    const emit = (ev, v) => (listeners[ev] || []).forEach((f) => f(v));
+    const provider = {
+      isMetaMask: true,
+      on: (ev, f) => ((listeners[ev] = listeners[ev] || []).push(f), provider),
+      removeListener: (ev, f) => (listeners[ev] = (listeners[ev] || []).filter((x) => x !== f), provider),
+      async request({ method, params }) {
+        if (method === "eth_requestAccounts" || method === "eth_accounts") return [${JSON.stringify(OWNER)}];
+        if (method === "eth_chainId") return "0x" + chainId.toString(16);
+        if (method === "net_version") return String(chainId);
+        if (method === "wallet_requestPermissions" || method === "wallet_getPermissions") return [{ parentCapability: "eth_accounts" }];
+        if (method === "wallet_switchEthereumChain") {
+          window.__switchCalls++;
+          if (rejectNext) { rejectNext = false; sessionStorage.setItem("mock:declined", "1"); const e = new Error("User rejected the request."); e.code = 4001; throw e; }
+          chainId = parseInt(params[0].chainId, 16);
+          emit("chainChanged", "0x" + chainId.toString(16));
+          return null;
+        }
+        if (method === "wallet_addEthereumChain") return null;
+        const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: params || [] }) });
+        const body = await res.json();
+        if (body.error) { const e = new Error(body.error.message); e.code = body.error.code; e.data = body.error.data; throw e; }
+        return body.result;
+      },
+    };
+    window.ethereum = provider;
+    const info = { uuid: "0d9c1d6e-0000-4000-8000-00000000qa01", name: "MetaMask", icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>", rdns: "io.metamask" };
+    const announce = () => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info, provider }) }));
+    window.addEventListener("eip6963:requestProvider", announce);
+    announce();
+  })();`;
+}
+
+/** The mock wallet is often picked up straight away (wagmi reconnects injected wallets); otherwise connect through the modal. */
+async function connect(page: Page) {
+  const btn = page.getByRole("button", { name: /^connect$/i }).first();
+  if (!(await btn.isVisible().catch(() => false))) return;
+  await btn.click();
+  await page.getByText(/^(MetaMask|Browser Wallet|Injected)$/i).first().click();
+  await page.waitForTimeout(1500);
+}
+
+async function newPage(browser: Browser, opts: { wallet?: { chain: number; rejectFirstSwitch: boolean } } = {}) {
+  const ctx: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  if (opts.wallet) await ctx.addInitScript(mockWallet(opts.wallet.chain, opts.wallet.rejectFirstSwitch));
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  return { ctx, page, errors };
+}
+
+/* ------------------------------------------------------------------ */
+
+async function setupLine() {
+  const send = async (functionName: string, args: unknown[]) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const hash = await owner.writeContract({ address: VAULT, abi: qagentVaultAbi, functionName: functionName as any, args: args as any });
+    await pub.waitForTransactionReceipt({ hash });
+  };
+  const line = (await pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "lines", args: [MERCHANT] })) as unknown as readonly unknown[];
+  if (line[0] === "0x0000000000000000000000000000000000000000") {
+    const block = await pub.getBlock();
+    await send("openLine", [MERCHANT, RIDER.address, 10_000_000n, block.timestamp + 2n * 86400n]);
+  }
+  const l = (await pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "lines", args: [MERCHANT] })) as unknown as readonly [Address, bigint, bigint, bigint, bigint, boolean];
+  return { lineId: Number(l[4]), expiresAt: Number(l[1]) };
+}
+
+async function merchantBatch(browser: Browser) {
+  console.log("\n1. Merchant: batch redemption");
+  const { lineId, expiresAt } = await setupLine();
+  const now = Math.floor(Date.now() / 1000);
+  const mk = (amount: bigint, validBefore = expiresAt) =>
+    signVoucher(RIDER, { chainId: 31337, vault: VAULT, merchant: MERCHANT, amount, lineId, validBefore, now });
+
+  // 21 small vouchers (two chunks: 20 + 1), one that expires soon, and one redeemed behind the merchant's back.
+  const many = await Promise.all(Array.from({ length: 21 }, () => mk(10_000n)));
+  const soon = await mk(20_000n, now + 25);
+  const sneaky = await mk(30_000n);
+
+  const { ctx, page, errors } = await newPage(browser);
+  await page.goto(`${BASE}/merchant`);
+  await page.waitForTimeout(1500);
+  const meInput = page.locator("input[placeholder='0x…']").first();
+  await meInput.fill(MERCHANT);
+  await page.waitForTimeout(3000); // saves the line while online
+  check("line saved while online", (await page.locator("text=Safe to accept now").count()) > 0);
+
+  await ctx.setOffline(true);
+  let accepted = 0;
+  let soonReason = "";
+  for (const v of [...many, soon, sneaky]) {
+    if (!(await page.locator("textarea").isVisible())) await page.locator("summary", { hasText: "Paste it" }).click();
+    await page.locator("textarea").fill(encodeVoucher(v));
+    await page.getByRole("button", { name: "Check code" }).click();
+    await page.waitForTimeout(250);
+    const acceptBtn = page.getByRole("button", { name: "Accept", exact: true });
+    if (await acceptBtn.count()) {
+      await acceptBtn.click();
+      accepted++;
+    } else {
+      if (v === soon) soonReason = (await page.locator("main").innerText()).split("\n").find((l) => /expire|time|window|before/i.test(l)) ?? "(no reason shown)";
+      await page.getByRole("button", { name: /cancel|back|scan another|try another/i }).first().click().catch(() => undefined);
+    }
+    await page.waitForTimeout(150);
+  }
+  check("22 good vouchers accepted offline", accepted === 22, `${accepted}`);
+  check("voucher expiring too soon to redeem safely is refused at the counter", soonReason !== "", soonReason.slice(0, 120));
+
+  // Someone else redeems "sneaky" first: the merchant should see it as already paid, not as an error.
+  const r = await owner.writeContract({ address: VAULT, abi: qagentVaultAbi, functionName: "redeem", args: [
+    { merchant: sneaky.merchant, amount: sneaky.amount, voucherId: sneaky.voucherId, issuedAt: BigInt(sneaky.issuedAt), lineId: BigInt(sneaky.lineId), validAfter: BigInt(sneaky.validAfter), validBefore: BigInt(sneaky.validBefore) },
+    sneaky.signature,
+  ] as never });
+  await pub.waitForTransactionReceipt({ hash: r });
+
+  const before = await pub.getTransactionCount({ address: getAddress("0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc") }); // relayer (anvil 5)
+  await ctx.setOffline(false);
+  await page.waitForTimeout(12_000); // auto-redeem on reconnect
+  const after = await pub.getTransactionCount({ address: getAddress("0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc") });
+  const text = await page.locator("main").innerText();
+  check("one transaction per chunk of 20 (2 for 21 vouchers)", after - before === 2, `relayer sent ${after - before}`);
+  check("settled vouchers shown as paid", /settled|paid/i.test(text));
+  check("voucher redeemed elsewhere shown as already paid, not failed", !/rejected[^\n]*0\.03/i.test(text));
+  const links = await page.locator("a[href*='/tx/']").count();
+  check("transaction links shown", links > 0, `${links} links`);
+  const bal = (await pub.readContract({ address: TOKEN, abi: parseAbi(["function balanceOf(address) view returns (uint256)"]), functionName: "balanceOf", args: [MERCHANT] })) as bigint;
+  check("merchant received 0.21 (+0.03 redeemed elsewhere)", bal >= 240_000n, `${Number(bal) / 1e6} tUSD8`);
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await page.screenshot({ path: "e2e/out-merchant.png", fullPage: true });
+  await ctx.close();
+}
+
+async function networkSwitch(browser: Browser) {
+  console.log("\n2. Network: switch prompt and button");
+  const { ctx, page, errors } = await newPage(browser, { wallet: { chain: 1, rejectFirstSwitch: true } });
+  await page.goto(`${BASE}/rules`);
+  await page.waitForTimeout(1500);
+  await connect(page);
+  await page.waitForTimeout(2000);
+  const calls1 = await page.evaluate(() => (window as unknown as { __switchCalls: number }).__switchCalls);
+  check("auto-prompt fired once when connected on the wrong chain", calls1 === 1, `${calls1} calls`);
+  const btn = page.getByRole("button", { name: /^Switch to /i }).first();
+  check("'Switch to …' button shown after the user declined", (await btn.count()) > 0);
+  await page.reload();
+  await page.waitForTimeout(2500);
+  const calls2 = await page.evaluate(() => (window as unknown as { __switchCalls: number }).__switchCalls);
+  check("no second auto-prompt in the same session", calls2 === 0, `${calls2} calls after reload`);
+  if (await btn.count()) {
+    await btn.click();
+    await page.waitForTimeout(1500);
+  }
+  const chain = await page.evaluate(() => (window as unknown as { ethereum: { request: (a: { method: string }) => Promise<string> } }).ethereum.request({ method: "eth_chainId" }));
+  check("button switches the wallet to the app's chain", parseInt(chain, 16) === 31337, `now ${parseInt(chain, 16)}`);
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+async function trySample(browser: Browser) {
+  console.log("\n3. /try: sample offline authorization");
+  const { ctx, page, errors } = await newPage(browser);
+  await page.goto(`${BASE}/try`);
+  await page.waitForTimeout(2500);
+  await page.getByRole("button", { name: "Load Sample Offline Authorization" }).click();
+  await page.waitForTimeout(5000);
+  const t = await page.locator("main").innerText();
+  check("lifecycle: signed → queued → relayed → settled", /Signed offline/.test(t) && /Stored \/ queued/.test(t) && /Relayed/.test(t) && /Settled/.test(t));
+  check("digest matches the contract's voucherDigest()", /voucherDigest\(\)[\s\S]{0,80}same digest/.test(t));
+  check("dry-run explains LineNotOpen", /LineNotOpen/.test(t));
+  check("SIMULATION / (simulated) labels", /SIMULATION/.test(t) && /\(simulated\)/.test(t));
+  for (const f of ["QR", "EIP-712", "domain", "types", "message", "digest", "signer", "calldata"]) check(`inspector shows ${f}`, new RegExp(f, "i").test(t));
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await page.screenshot({ path: "e2e/out-try.png", fullPage: true });
+  await ctx.close();
+}
+
+async function rulesRevoke(browser: Browser) {
+  console.log("\n4. Rules: revoke rider key, errors with a faucet link");
+  const target = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
+  const { ctx, page, errors } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
+  await page.goto(`${BASE}/rules`);
+  await page.waitForTimeout(1500);
+  await connect(page);
+  await page.waitForTimeout(2000);
+  const input = page.getByLabel("Merchant or rider key address");
+  await input.fill(target);
+  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: "Revoke rider key permanently" }).click();
+  check("asks to confirm first", (await page.getByRole("alertdialog").count()) === 1);
+  await page.getByRole("button", { name: "Yes, revoke permanently" }).click();
+  await page.waitForTimeout(4000);
+  const onchain = await pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "issuerRevoked", args: [target] });
+  check("revoked on-chain", onchain === true);
+  check("page shows the permanently revoked state", (await page.locator("text=permanently revoked").count()) > 0);
+  check("revoke button gone once revoked", (await page.getByRole("button", { name: "Revoke rider key permanently" }).count()) === 0);
+  const approve = page.getByRole("button", { name: "Approve rider key" });
+  await approve.click();
+  await page.waitForTimeout(2500);
+  const err = await page.locator("[role=alert]").allInnerTexts();
+  check("approving a revoked key explains why it failed", err.some((e) => /revoked/i.test(e)), err.join(" | ").slice(0, 160));
+
+  // An action the owner can't afford: open a line bigger than the free balance → an explained error.
+  const merchant2 = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
+  await page.locator("input[placeholder='0x… fuel station']").fill(merchant2);
+  await page.locator("input[placeholder='0x… from the Rider page']").fill(RIDER.address);
+  await page.locator("input[placeholder^='up to']").fill("100000");
+  await page.getByRole("button", { name: /open line/i }).first().click();
+  await page.waitForTimeout(2500);
+  const err2 = (await page.locator("[role=alert]").allInnerTexts()).join(" | ");
+  check("too-large line gives a plain error", err2.length > 0, err2.slice(0, 160));
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await page.screenshot({ path: "e2e/out-rules.png", fullPage: true });
+  await ctx.close();
+}
+
+/* ------------------------------------------------------------------ */
+
+const only = process.argv[2];
+const browser = await chromium.launch(CHROME ? { executablePath: CHROME, args: ["--no-sandbox"] } : {});
+try {
+  if (!only || only === "try") await trySample(browser);
+  if (!only || only === "network") await networkSwitch(browser);
+  if (!only || only === "rules") await rulesRevoke(browser);
+  if (!only || only === "merchant") await merchantBatch(browser);
+} catch (e) {
+  failures++;
+  console.error("\n✗ crashed:", (e as Error).message);
+} finally {
+  await browser.close();
+}
+console.log(failures ? `\n${failures} check(s) failed. Screenshots: web/e2e/out-*.png` : "\nAll checks passed.");
+process.exit(failures ? 1 : 0);
