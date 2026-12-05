@@ -25,7 +25,7 @@ import { getAddress, zeroAddress, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { usePublicClient } from "wagmi";
 import { QR } from "@/components/QR";
-import { agentUrl, demo } from "@/lib/env";
+import { agentUrl, demo, repoUrl } from "@/lib/env";
 import { short } from "@/lib/order";
 import { fmt, toUnits, useVault } from "@/lib/qagent";
 
@@ -44,6 +44,19 @@ export default function TryPage() {
             Second, play rider and merchant with the network off, and try to cheat the voucher.
           </p>
         </div>
+      </div>
+      <div className="card redteam">
+        <div className="redteam-stats">
+          <span><strong className="num">18</strong> attacks on the live AI</span>
+          <span><strong className="num">9</strong> fooled the AI</span>
+          <span><strong className="num good">0</strong> paid the attacker</span>
+        </div>
+        <p className="faint">
+          Our red-team run against the deployed system: the vault refused every wrong wallet the AI was tricked into.{" "}
+          <a href={`${repoUrl}/blob/main/docs/REDTEAM.md`} target="_blank" rel="noreferrer">
+            See all 18 →
+          </a>
+        </p>
       </div>
       {ready ? (
         <>
