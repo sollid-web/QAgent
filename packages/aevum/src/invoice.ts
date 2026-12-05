@@ -123,7 +123,7 @@ export async function pickModel(baseUrl: string, apiKey: string, fetchFn: typeof
 
 async function askOpenAICompatible(text: string, apiKey: string, baseUrl: string, model: string | undefined, fetchFn: typeof fetch) {
   const id = model || (await pickModel(baseUrl, apiKey, fetchFn));
-  const res = await fetchFn(`${baseUrl}/chat/completions`, {
+  const call = () => fetchFn(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
@@ -136,6 +136,13 @@ async function askOpenAICompatible(text: string, apiKey: string, baseUrl: string
       ],
     }),
   });
+  let res = await call();
+  if (res.status === 429) {
+    // Free tiers allow a few calls a minute: wait as long as the provider asks (up to 8s), once.
+    const wait = Math.min(8, Number(res.headers.get("retry-after")) || 3);
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    res = await call();
+  }
   if (res.status === 401 || res.status === 403) {
     throw new ExtractError(`AI reader: ${new URL(baseUrl).host} rejected the key (HTTP ${res.status}). Check AI_API_KEY, or set AI_BASE_URL for its provider.`);
   }

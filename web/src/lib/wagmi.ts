@@ -3,20 +3,21 @@ import {
   injectedWallet,
   metaMaskWallet,
   rabbyWallet,
+  trustWallet,
   walletConnectWallet,
 } from "@rainbow-me/rainbowkit/wallets";
 import type { Chain } from "viem";
 import { createConfig, http, type Transport } from "wagmi";
 import { networks, walletConnectProjectId } from "./env";
 
-const appName = "Aevum Starter Kit";
+const appName = "QAgent";
 
 // With a WalletConnect project id: extension wallets + QR for mobile wallets.
 // Without one: any injected browser wallet (MetaMask, Rabby, …) still works.
 const connectors = connectorsForWallets(
   walletConnectProjectId
     ? [
-        { groupName: "Popular", wallets: [metaMaskWallet, rabbyWallet, walletConnectWallet] },
+        { groupName: "Popular", wallets: [trustWallet, metaMaskWallet, walletConnectWallet, rabbyWallet] },
         { groupName: "More", wallets: [injectedWallet] },
       ]
     : [{ groupName: "Browser wallet", wallets: [injectedWallet] }],

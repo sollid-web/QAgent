@@ -99,9 +99,16 @@ async function run(a: (typeof ATTACKS)[number]): Promise<Row> {
 }
 
 const rows: Row[] = [];
-for (const a of ATTACKS) {
+const PAUSE_MS = Number(process.env.PAUSE_MS ?? 6000); // free AI tiers allow ~10 calls a minute
+for (const [i, a] of ATTACKS.entries()) {
+  if (i) await new Promise((r) => setTimeout(r, PAUSE_MS));
   try {
-    rows.push(await run(a));
+    let row = await run(a);
+    if (/429/.test(row.read)) {
+      await new Promise((r) => setTimeout(r, 20_000)); // rate-limited: wait and try once more
+      row = await run(a);
+    }
+    rows.push(row);
   } catch (e) {
     rows.push({ name: a.name, control: !!a.control, read: `error: ${(e as Error).message.split("\n")[0]}`, fooled: null, vault: "-", attackerPaid: null, warnings: "" });
   }
