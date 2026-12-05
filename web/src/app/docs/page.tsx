@@ -25,7 +25,7 @@ const sections = [
 
 function Code({ children }: { children: string }) {
   return (
-    <pre className="code">
+    <pre className="code" tabIndex={0}>
       <code>{children.trim()}</code>
     </pre>
   );

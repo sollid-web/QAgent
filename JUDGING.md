@@ -71,10 +71,12 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 
 ## User experience and presentation (15)
 
-- **Try it page for anyone:** no wallet, no setup. Seven tricky invoices checked live against the vault on Aevum, and an offline voucher sandbox with five ways to cheat, each refused with a plain reason.
-
-- **Owner:** one dashboard for balances, approvals, the pause switch, invoices and the agent's decision log; rules and lines on one page.
-- **Rider and merchant:** phone-first pages that work with no connection: sign, show a QR code, scan, a clear green "Good voucher" or red "Don't accept" with the reason, then one tap to redeem when back online. The app pays the gas.
+- **Built for phones, installs like an app.** Bottom tab bar (Home, Try it, Pay, Get paid, More), full-screen when added to the home screen, safe areas, no sideways scrolling, press feedback, live notifications and a swipe-down sheet that explains any transaction in words.
+- **Try it, for anyone:** no wallet, no setup. Invoices, including two in Nigerian Pidgin, are read by the live AI and checked against the live vault, with three steps shown (AI reads → vault checks → paid, held or blocked) and the rule that stopped it named. An offline voucher sandbox has five ways to cheat, each refused with a plain reason.
+- **Ask QAgent:** one box, typed or spoken, for questions, payments and rule changes.
+- **Owner:** the agent's log as one card per invoice (Paid / Refused / Waiting for you), approvals, the pause switch, plain-words rules, and an Evidence page instead of raw JSON.
+- **Rider and merchant:** sign with a fingerprint, scan the merchant's code instead of typing an address, quick amounts; the merchant sees "Safe to accept now", a green "Good voucher" or red "Don't accept" with the reason, and vouchers redeem by themselves when the phone is back online. The relayer pays the gas.
+- **Accessible:** axe-core reports **0 WCAG 2.0/2.1 A and AA violations** on all eight main pages at phone size.
 
 ## Demo
 

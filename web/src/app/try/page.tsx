@@ -249,7 +249,7 @@ function TrickTheAgent() {
       </div>
       <div className="grid-2">
         <div className="form">
-          <textarea className="field" style={{ minHeight: 190 }} value={text} onChange={(e) => setText(e.target.value)} />
+          <textarea className="field" aria-label="Invoice text" style={{ minHeight: 190 }} value={text} onChange={(e) => setText(e.target.value)} />
           <button type="button" className="btn big" disabled={busy || !vault || !text.trim()} onClick={ask}>
             {busy ? "Reading and asking the vault…" : "Would the vault pay this?"}
           </button>
