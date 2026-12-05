@@ -117,6 +117,15 @@ We reviewed `QAgentVault` adversarially before adding features, then let the inv
 
 We considered and dropped a delay on payee changes. Rivals use one because their suppliers register their own wallets. In QAgent only the owner registers payees, and anyone holding the owner key could simply withdraw, so a delay would only look like protection.
 
+## Post-quantum readiness
+
+QDay is building toward post-quantum accounts: Aevum accounts use ECDSA today, and QDay's docs plan ML-DSA-65 accounts for Aevum testnet in Q2 2027 and mainnet in Q4 2027. QAgent doesn't claim to be quantum-safe now. It is built so the move is small:
+
+- **Signature checks are one switch, per issuer.** A voucher line names its issuer, and the vault picks the check for that issuer: ECDSA for PIN keys, WebAuthn P-256 for passkeys (`QAgentVault.redeem`). An ML-DSA issuer becomes one more registered key type and one more branch, with no change to lines, limits or the agent.
+- **Keys can be replaced without moving money.** The owner can swap the agent key (`setAgent`), retire rider keys (`setIssuer`) and hand the vault to a new owner account (`proposeOwner` / `acceptOwner`), so an ML-DSA account can take over as soon as Aevum supports one.
+- **Nothing long-lived is exposed to "harvest now, forge later".** Voucher lines last at most three days and are bound to one vault, one chain and one merchant; agent payments carry a one-time invoice id. No secrets are stored on-chain, encrypted or otherwise.
+- **The agent and signer are separate services,** so the signing scheme can change in the signer without touching the agent's logic.
+
 ## Testing
 
 ```bash

@@ -41,12 +41,14 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 - **Defence in depth.** The daemon never holds the key; a separate signer signs only four vault functions, and only the exact call the dry run approved. [`agent/src/signer.ts`](agent/src/signer.ts)
 - **Bounded worst cases** for a stolen agent key, server, rider phone or admin token, written down in [SECURITY.md](SECURITY.md).
 - **Our own review, published:** six findings and how each was fixed, including one found by the invariant tests. [SECURITY.md → What our review found](SECURITY.md#what-our-review-found)
+- **Ready for QDay's post-quantum move.** Signature checks are chosen per issuer (ECDSA or passkey today), so ML-DSA-65 accounts, planned for Aevum testnet in Q2 2027, slot in as one more key type; every key can be rotated without moving money, and voucher lines live at most three days. [SECURITY.md → Post-quantum readiness](SECURITY.md#post-quantum-readiness)
 - **Rider keys in the phone's secure hardware.** Vouchers are signed with a passkey: the key never leaves the chip and each voucher needs the rider's fingerprint, face or screen lock. The vault verifies the WebAuthn P-256 signature on-chain and requires the user-verified flag. No app to install: it works in the phone's browser, with no signal. [`QAgentVault.verifyPasskey`](contracts/src/QAgentVault.sol) · [`packages/aevum/src/passkey.ts`](packages/aevum/src/passkey.ts)
 
 ## Technical quality and platform integration (15)
 
 - **Tests:** 58 vault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 39 agent tests including full runs against a local chain with the real contract. [Testing](SECURITY.md#testing)
 - **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
+- **Every line is open source.** Contracts, agent, signer, web app and scripts are all in this repository, with no prebuilt binaries.
 - **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.
 - **CI** runs the contract, agent and web checks on every push. [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 
