@@ -14,12 +14,27 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
+busy() { (exec 3<>/dev/tcp/127.0.0.1/"$1") 2>/dev/null; }
+free_port() { # stop a leftover from an earlier smoke run (anvil or next on our ports)
+  local pids
+  pids="$( (command -v lsof >/dev/null && lsof -ti tcp:"$1") || (command -v fuser >/dev/null && fuser "$1"/tcp 2>/dev/null) || true)"
+  for pid in $pids; do
+    if ps -o args= -p "$pid" 2>/dev/null | grep -qE "anvil|next-server|next start|node"; then kill "$pid" 2>/dev/null || true; fi
+  done
+  sleep 1
+}
 for p in 8545 3100; do
-  if (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null; then echo "Port $p is busy. Stop whatever runs there first."; exit 1; fi
+  if busy "$p"; then free_port "$p"; fi
+  if busy "$p"; then echo "Port $p is busy with something other than a smoke run. Stop it first (lsof -i :$p shows what)."; exit 1; fi
 done
 
 PIDS=()
-cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; }
+cleanup() {
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+  # next start spawns next-server as a child: free the ports too.
+  free_port 3100 >/dev/null 2>&1 || true
+  free_port 8545 >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 echo "• anvil"
