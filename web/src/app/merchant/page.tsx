@@ -97,7 +97,11 @@ export default function MerchantPage() {
       if (limit === 0n) {
         setLine(undefined);
         store.set(lineKey(chainId, vault), undefined);
-        setSyncError("No credit line for this address yet. Ask the business to open one.");
+        setSyncError(
+          wallet && merchant.toLowerCase() === wallet.toLowerCase()
+            ? "Your connected wallet isn't a merchant with a credit line. Enter the merchant's address (the business opens a line for it)."
+            : "No credit line for this address yet. Ask the business to open one.",
+        );
         return;
       }
       // A passkey rider: save its public key too, so the phone can check vouchers offline.
@@ -297,6 +301,11 @@ export default function MerchantPage() {
           {syncing ? "Saving…" : !online ? "Go online to save the line" : line ? "Refresh line" : "Save line to this phone"}
         </button>
         {syncError && <p className="err">{syncError}</p>}
+        {syncError && demo.merchant && me.toLowerCase() !== demo.merchant.toLowerCase() && net.key === "aevum" && (
+          <button type="button" className="btn ghost small" onClick={() => setMe(demo.merchant!)}>
+            Try with the demo merchant (Fuel station, Ikeja)
+          </button>
+        )}
       </div>
       {line && (
         <details className="more" style={{ marginTop: 14 }}>

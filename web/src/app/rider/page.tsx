@@ -357,7 +357,7 @@ export default function RiderPage() {
                     </button>
                   ))}
                 </div>
-                {isAddress(merchant) && !lineId && (
+                {isAddress(merchant) && !lineId && !(online && l) && (
                   <p className="err">
                     {online
                       ? "No line for this phone's key at this merchant yet."
@@ -368,7 +368,9 @@ export default function RiderPage() {
                   <p className={lineForMe ? "faint" : "err"}>
                     {lineForMe
                       ? `Left on this merchant's line: ${fmt(l[2] - l[3])} tUSD8, until ${new Date(Number(l[1]) * 1000).toLocaleDateString()}.`
-                      : "This merchant has no line for your voucher key. Their phone will refuse the voucher."}
+                      : l[2] > 0n
+                        ? `This merchant's line belongs to another voucher key (${short(l[0])}), not this phone's (${myAddress ? short(myAddress) : "…"}). Each phone has its own key: use the phone the line was opened for, or ask the business to open a line for this one (copy its key below).`
+                        : "This merchant has no credit line yet. The business opens one for your voucher key (copy it below)."}
                   </p>
                 )}
                 <button
