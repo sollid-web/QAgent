@@ -1,8 +1,8 @@
 "use client";
 
-import { normalizePayeeName, payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
+import { normalizePayeeName, parsePasskeyPublicKey, passkeyAddress, payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { useState } from "react";
-import { isAddress, type Address } from "viem";
+import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useReadContract, useReadContracts } from "wagmi";
 import { short } from "@/lib/order";
 import { PlainRules } from "@/components/PlainRules";
@@ -288,8 +288,21 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
   const [merchant, setMerchant] = useState("");
   const [issuer, setIssuer] = useState("");
   const [limit, setLimit] = useState("");
-  const [days, setDays] = useState("7");
+  const [days, setDays] = useState("3");
   const now = Math.floor(Date.now() / 1000);
+  // The rider's key: an address (PIN key) or a passkey's public key, as "Copy key" on the Pay page gives it.
+  const pkXY = parsePasskeyPublicKey(issuer);
+  const pk = pkXY ? { ...pkXY, address: passkeyAddress(pkXY.x, pkXY.y) } : null;
+  const riderAddress: Address | null = pk ? pk.address : isAddress(issuer) ? getAddress(issuer) : null;
+  const reg = useReadContract({
+    address: v.vault,
+    abi: qagentVaultAbi,
+    functionName: "passkeys",
+    args: pk ? [pk.address] : undefined,
+    chainId: v.chainId,
+    query: { enabled: Boolean(pk && v.vault) },
+  });
+  const pkRegistered = Boolean(reg.data && BigInt((reg.data as readonly [Hex, Hex])[0]) !== 0n);
 
   return (
     <div className="card">
@@ -358,7 +371,9 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
             </label>
             <label>
               Rider&apos;s voucher key
-              <input className="field" value={issuer} onChange={(e) => setIssuer(e.target.value.trim())} placeholder="0x… from the Rider page" />
+              <input className="field" value={issuer} onChange={(e) => setIssuer(e.target.value.trim())} placeholder="Paste from the Pay page (Copy key)" />
+              {issuer && !riderAddress && <span className="err">That isn&apos;t a voucher key. On the rider&apos;s phone: Pay → Passkey active → Copy key.</span>}
+              {pk && <span className="faint">Passkey rider · voucher address {short(pk.address)}</span>}
             </label>
           </div>
           <div className="form-row">
@@ -374,9 +389,14 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
           <button
             type="button"
             className="btn"
-            disabled={!isAddress(merchant) || !isAddress(issuer) || !Number(limit) || !Number(days) || Boolean(act.busy)}
+            disabled={!isAddress(merchant) || !riderAddress || !Number(limit) || !Number(days) || Boolean(act.busy)}
             onClick={async () => {
-              const ok = await act.send("line", "openLine", [merchant, issuer, toUnits(limit), BigInt(now + Math.round(Number(days) * 86400))]);
+              // A passkey key (as copied from the Pay page) is registered first, then the line names its address.
+              if (pk && !pkRegistered) {
+                const reg = await act.send("line", "registerPasskey", [pk.x, pk.y]);
+                if (!reg) return;
+              }
+              const ok = await act.send("line", "openLine", [merchant, riderAddress, toUnits(limit), BigInt(now + Math.round(Number(days) * 86400))]);
               if (ok) {
                 setMerchant("");
                 setIssuer("");
@@ -384,7 +404,7 @@ function Lines({ isOwner, free }: { isOwner: boolean; free: bigint | undefined }
               }
             }}
           >
-            {act.busy === "line" ? "Confirm in your wallet…" : "Open line"}
+            {act.busy === "line" ? "Confirm in your wallet…" : pk && !pkRegistered ? "Register the rider's passkey and open line (2 signatures)" : "Open line"}
           </button>
         </div>
       )}

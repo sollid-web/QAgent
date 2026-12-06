@@ -251,6 +251,8 @@ async function trySample(browser: Browser) {
   await ctx.close();
 }
 
+const pubClientLine = (m: Address) => pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "lines", args: [m] });
+
 async function rulesRevoke(browser: Browser) {
   console.log("\n4. Rules: revoke rider key, named errors");
   const target = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
@@ -279,12 +281,28 @@ async function rulesRevoke(browser: Browser) {
   // An action the owner can't afford: open a line bigger than the free balance → an explained error.
   const merchant2 = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
   await page.locator("input[placeholder='0x… fuel station']").fill(merchant2);
-  await page.locator("input[placeholder='0x… from the Rider page']").fill(RIDER.address);
+  await page.locator("input[placeholder^='Paste from the Pay page']").fill(RIDER.address);
   await page.locator("input[placeholder^='up to']").fill("100000");
   await page.getByRole("button", { name: /open line/i }).first().click();
   await page.waitForTimeout(2500);
   const err2 = (await page.locator("[role=alert]").allInnerTexts()).join(" | ");
   check("too-large line gives a plain error", err2.length > 0, err2.slice(0, 160));
+  // A passkey rider, as "Copy key" on the Pay page gives it: the owner pastes it and opens a line, in the app.
+  const { P256 } = await import("ox");
+  const pkPoint = P256.getPublicKey({ privateKey: P256.randomPrivateKey() });
+  const pkText = `0x${pkPoint.x.toString(16).padStart(64, "0")}${pkPoint.y.toString(16).padStart(64, "0")}`;
+  const shop = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
+  await page.locator("input[placeholder='0x… fuel station']").fill(shop);
+  await page.locator("input[placeholder^='Paste from the Pay page']").fill(pkText);
+  await page.locator("input[placeholder^='up to']").fill("0.5");
+  await page.waitForTimeout(1500);
+  const openBtn = page.getByRole("button", { name: /Register the rider's passkey and open line/ });
+  check("passkey key accepted in the owner's form", (await openBtn.count()) === 1);
+  if (await openBtn.count()) await openBtn.click();
+  await page.waitForTimeout(6000);
+  const shopLine = (await pubClientLine(shop)) as unknown as readonly [Address, bigint, bigint];
+  const { passkeyAddress } = await import("@aevum-kit/aevum");
+  check("line opened for the passkey rider from the app", shopLine[2] === 500_000n && shopLine[0] === passkeyAddress(`0x${pkText.slice(2, 66)}`, `0x${pkText.slice(66)}`));
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await page.screenshot({ path: "e2e/out-rules.png", fullPage: true });
   await ctx.close();
