@@ -2,7 +2,7 @@
 
 import { TxLink } from "@/components/TxSheet";
 import { AskBar } from "@/components/AskBar";
-import { plainText, STEP } from "@/lib/plain";
+import { plainText, plainTitle, STEP } from "@/lib/plain";
 import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -445,7 +445,7 @@ function Feed() {
             <details key={g.key} className={`proof ${out.tone}`}>
               <summary>
                 <span className={`status-pill ${out.tone}`}>{out.label}</span>
-                <span className="proof-title">{plain(head.title)}</span>
+                <span className="proof-title">{plain(plainTitle(head.title))}</span>
                 <span className="proof-meta">
                   {head.detail && <span className="proof-detail">{plain(head.detail)}</span>}
                   <span>
@@ -459,7 +459,7 @@ function Feed() {
                   <li key={l.id}>
                     <span className={`kind ${l.kind}`}>{STEP[l.kind] ?? l.kind.toLowerCase()}</span>
                     <span>
-                      {plain(l.title)}
+                      {plain(plainTitle(l.title))}
                       {l.detail && <div className="detail">{plain(l.detail)}</div>}
                     </span>
                   </li>

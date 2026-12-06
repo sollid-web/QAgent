@@ -10,6 +10,7 @@
 //
 // Nothing is kept in memory between ticks: every decision is a row in the database.
 
+import { humanError } from "./humanize";
 import {
   decodeEventLog,
   encodeFunctionData,
@@ -97,7 +98,8 @@ export async function tick(deps: EngineDeps, source = "cron"): Promise<TickResul
     try {
       result.lines = await manageLines(deps);
     } catch (e) {
-      await log(db, deps.now(), "ERROR", "Line manager failed", (e as Error).message);
+      console.error("line manager", e);
+      await log(db, deps.now(), "ERROR", "Couldn't update the voucher lines", humanError(e));
     }
     const l = result.lines;
     result.outcome =
@@ -106,7 +108,8 @@ export async function tick(deps: EngineDeps, source = "cron"): Promise<TickResul
     return result;
   } catch (e) {
     result.outcome = `error: ${(e as Error).message}`;
-    await log(db, now, "ERROR", "Tick failed", (e as Error).message);
+    console.error("tick", e);
+    await log(db, now, "ERROR", "The agent's check didn't finish", humanError(e));
     return result;
   } finally {
     await releaseLock(db, lock);
@@ -180,7 +183,7 @@ async function handleInvoice(deps: EngineDeps, inv: InvoiceRow, result: TickResu
     if (receipt.status !== "success") {
       result.failed++;
       await setStatus(db, deps.now(), inv.id, "failed", { reason: "transaction reverted" });
-      await log(db, deps.now(), "ERROR", `${inv.ref} reverted on-chain`, "", inv.id, hash);
+      await log(db, deps.now(), "ERROR", `${inv.ref} was refused on-chain`, "The vault rejected the transaction, so no money moved.", inv.id, hash);
       return;
     }
     let requestId: number | null = null;
@@ -203,7 +206,8 @@ async function handleInvoice(deps: EngineDeps, inv: InvoiceRow, result: TickResu
     }
   } catch (e) {
     // Leave it in `submitting`: reconcile() decides from chain state whether it went through.
-    await log(db, deps.now(), "ERROR", `Could not send ${inv.ref}`, (e as Error).message, inv.id);
+    console.error("send", inv.ref, e);
+    await log(db, deps.now(), "ERROR", `Couldn't send ${inv.ref} yet`, humanError(e), inv.id);
   }
 }
 

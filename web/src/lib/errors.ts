@@ -1,5 +1,6 @@
 import { BaseError, ContractFunctionRevertedError, formatUnits, UserRejectedRequestError } from "viem";
 import { links, TUSD8_DECIMALS } from "@aevum-kit/aevum";
+import { plainText } from "./plain";
 
 const t = (v: unknown) => (typeof v === "bigint" ? `${Number(formatUnits(v, TUSD8_DECIMALS)).toLocaleString(undefined, { maximumFractionDigits: 6 })} tUSD8` : "the limit");
 const when = (v: unknown) => (typeof v === "bigint" && v > 0n ? new Date(Number(v) * 1000).toLocaleString() : "");
@@ -71,9 +72,9 @@ export function explain(error: unknown): string {
       if (reason) return reason;
     }
     if (/insufficient funds/i.test(error.message)) return `Not enough tQDAY for gas. Get some from the faucet (${links.faucetWeb}), or use Gasless mode.`;
-    return error.shortMessage;
+    return plainText(error.shortMessage);
   }
-  return error.message;
+  return plainText(error.message.split("\n")[0]);
 }
 
 export interface ExplainedError {

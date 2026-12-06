@@ -22,6 +22,7 @@ import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
 import { ensureSchema } from "./migrate";
+import { humanError } from "./humanize";
 import { localSigner, remoteSigner, type Signer } from "./signer";
 
 export interface Env {
@@ -547,7 +548,10 @@ const TICK_NOW = "x-qagent-tick-now";
 export default {
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
     await ensureSchema(env.DB).catch(() => undefined);
-    const res = await handle(request, env).catch((e) => json(env, { error: (e as Error).message }, 500));
+    const res = await handle(request, env).catch((e) => {
+      console.error("request", request.url, e);
+      return json(env, { error: humanError(e) }, 500);
+    });
     if (res.headers.get(TICK_NOW) && ctx) {
       res.headers.delete(TICK_NOW);
       ctx.waitUntil(runTick(env, "invoice").catch(() => undefined)); // the tick's lock keeps this from overlapping cron
