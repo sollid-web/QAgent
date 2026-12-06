@@ -2,7 +2,7 @@
 # Browser smoke pass on a throwaway local chain. Nothing touches Aevum or your keys.
 #
 #   ./scripts/smoke.sh              all four checks
-#   ./scripts/smoke.sh try          one of: try | network | rules | merchant
+#   ./scripts/smoke.sh try          one of: try | network | rules | merchant | recovery | faucet
 #
 # Starts anvil on :8545, deploys MockUSD8 + QAgentVault, builds the web app for the local chain
 # with an anvil relayer key, serves it on :3100, runs web/e2e/smoke.ts in a headless browser,

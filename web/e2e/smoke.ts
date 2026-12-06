@@ -9,7 +9,9 @@
  * 1. Merchant: batch redemption (chunks of 20 → one tx each), settled/already/refused/expired states, tx links.
  * 2. Network: the once-per-session switch prompt and the "Switch to …" button, with a mock wallet.
  * 3. /try: "Load Sample Offline Authorization" → lifecycle, digest match, simulation labels, payload inspector.
- * 4. Rules: two-step "Revoke rider key permanently", the revoked state, and an error with its faucet link.
+ * 4. Rules: two-step "Revoke rider key permanently", the revoked state, and named errors.
+ * 5. Merchant: a busy relayer keeps vouchers queued, the queue survives a reload, SettlementRejected → rejected with the reason.
+ * 6. Errors: a wallet with no gas gets the faucet link.
  */
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import {
@@ -23,7 +25,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
-import { encodeVoucher, qagentVaultAbi, randomId, signVoucher } from "@aevum-kit/aevum";
+import { encodeVoucher, qagentVaultAbi, randomId, redeemBatchArgs, signVoucher } from "@aevum-kit/aevum";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3100";
 const RPC = process.env.RPC ?? "http://127.0.0.1:8545";
@@ -44,7 +46,7 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 /** An EIP-1193 wallet in the page: owner account, starts on `startChain`, forwards everything else to anvil. */
-function mockWallet(startChain: number, rejectFirstSwitch: boolean) {
+function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = false) {
   return `(() => {
     const RPC = ${JSON.stringify(RPC)};
     let chainId = ${startChain};
@@ -70,6 +72,7 @@ function mockWallet(startChain: number, rejectFirstSwitch: boolean) {
           return null;
         }
         if (method === "wallet_addEthereumChain") return null;
+        if (${noGas} && method === "eth_sendTransaction") { const e = new Error("insufficient funds for gas * price + value: have 0 want 21000000000000"); e.code = -32000; throw e; }
         const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: params || [] }) });
         const body = await res.json();
         if (body.error) { const e = new Error(body.error.message); e.code = body.error.code; e.data = body.error.data; throw e; }
@@ -93,9 +96,9 @@ async function connect(page: Page) {
   await page.waitForTimeout(1500);
 }
 
-async function newPage(browser: Browser, opts: { wallet?: { chain: number; rejectFirstSwitch: boolean } } = {}) {
+async function newPage(browser: Browser, opts: { wallet?: { chain: number; rejectFirstSwitch: boolean; noGas?: boolean } } = {}) {
   const ctx: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  if (opts.wallet) await ctx.addInitScript(mockWallet(opts.wallet.chain, opts.wallet.rejectFirstSwitch));
+  if (opts.wallet) await ctx.addInitScript(mockWallet(opts.wallet.chain, opts.wallet.rejectFirstSwitch, opts.wallet.noGas));
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -228,7 +231,7 @@ async function trySample(browser: Browser) {
 }
 
 async function rulesRevoke(browser: Browser) {
-  console.log("\n4. Rules: revoke rider key, errors with a faucet link");
+  console.log("\n4. Rules: revoke rider key, named errors");
   const target = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
   const { ctx, page, errors } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
   await page.goto(`${BASE}/rules`);
@@ -266,6 +269,85 @@ async function rulesRevoke(browser: Browser) {
   await ctx.close();
 }
 
+async function merchantRecovery(browser: Browser) {
+  console.log("\n5. Merchant: busy relayer, reload, rejected in a batch");
+  const { lineId, expiresAt } = await setupLine();
+  const now = Math.floor(Date.now() / 1000);
+  const mk = (amount: bigint) => signVoucher(RIDER, { chainId: 31337, vault: VAULT, merchant: MERCHANT, amount, lineId, validBefore: expiresAt, now });
+  const ok1 = await mk(11_000n);
+  const bad = await mk(12_000n);
+
+  const { ctx, page, errors } = await newPage(browser);
+  await page.goto(`${BASE}/merchant`);
+  await page.waitForTimeout(1500);
+  await page.locator("input[placeholder='0x…']").first().fill(MERCHANT);
+  await page.waitForTimeout(3000);
+
+  // The relayer is busy: every voucher comes back "already being redeemed".
+  await page.route("**/api/redeem", (route) =>
+    route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ results: [{ status: "refused", reason: "This voucher is already being redeemed." }, { status: "refused", reason: "This voucher is already being redeemed." }] }) }),
+  );
+  await ctx.setOffline(true);
+  for (const v of [ok1, bad]) {
+    if (!(await page.locator("textarea").isVisible())) await page.locator("summary", { hasText: "Paste it" }).click();
+    await page.locator("textarea").fill(encodeVoucher(v));
+    await page.getByRole("button", { name: "Check code" }).click();
+    await page.waitForTimeout(250);
+    await page.getByRole("button", { name: "Accept", exact: true }).click();
+    await page.waitForTimeout(150);
+  }
+  await ctx.setOffline(false);
+  await page.waitForTimeout(4000);
+  let text = await page.locator("main").innerText();
+  check("busy relayer: vouchers stay queued, not rejected", /to redeem/.test(text) && !/rejected/i.test(text));
+  check("busy relayer: the reason is shown", /already being redeemed/i.test(text));
+
+  // Reload mid-flow: the queue is still there.
+  await page.unroute("**/api/redeem");
+  await page.reload();
+  await page.waitForTimeout(3000);
+  text = await page.locator("main").innerText();
+  check("queue survives a reload", (text.match(/to redeem/g) ?? []).length >= 2 || /Redeem 2/.test(text));
+
+  // A real mixed batch on-chain: ok1 is valid, "bad" has a broken signature (same voucherId), so the
+  // vault settles one and skips the other with SettlementRejected. Hand the merchant that transaction.
+  const forged = { ...bad, amount: bad.amount + 1n };
+  const mixed = await owner.writeContract({ address: VAULT, abi: qagentVaultAbi, functionName: "redeemBatch", args: redeemBatchArgs([ok1, forged]) as never });
+  await pub.waitForTransactionReceipt({ hash: mixed });
+  await page.route("**/api/redeem", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ hash: mixed, results: [{ status: "submitted" }, { status: "submitted" }] }) }),
+  );
+  await page.getByRole("button", { name: /^Redeem/ }).first().click();
+  await page.waitForTimeout(8000);
+  text = await page.locator("main").innerText();
+  check("SettlementRejected → shown as rejected", /rejected/i.test(text));
+  { const why = text.split("\n").find((l) => /^Not settled:/.test(l)) ?? ""; check("rejection gives the vault's reason", why.length > 14, why.slice(0, 140)); }
+  check("the good voucher still settled", /settled|paid/i.test(text));
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await page.screenshot({ path: "e2e/out-merchant-recovery.png", fullPage: true });
+  await ctx.close();
+}
+
+async function faucetLink(browser: Browser) {
+  console.log("\n6. Errors: no gas → faucet link");
+  const { ctx, page, errors } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false, noGas: true } });
+  await page.goto(`${BASE}/rules`);
+  await page.waitForTimeout(1500);
+  await connect(page);
+  await page.waitForTimeout(2000);
+  const someone = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
+  await page.getByLabel("Merchant or rider key address").fill(someone);
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "Approve rider key" }).click();
+  await page.waitForTimeout(2500);
+  const note = (await page.locator("[role=alert]").allInnerTexts()).join(" | ");
+  check("explains there's no gas", /tQDAY|gas/i.test(note), note.slice(0, 140));
+  const link = page.locator("[role=alert] a[href*='faucet']");
+  check("offers the faucet link", (await link.count()) > 0, (await link.first().getAttribute("href").catch(() => "")) ?? "");
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
 /* ------------------------------------------------------------------ */
 
 const only = process.argv[2];
@@ -275,6 +357,8 @@ try {
   if (!only || only === "network") await networkSwitch(browser);
   if (!only || only === "rules") await rulesRevoke(browser);
   if (!only || only === "merchant") await merchantBatch(browser);
+  if (!only || only === "recovery") await merchantRecovery(browser);
+  if (!only || only === "faucet") await faucetLink(browser);
 } catch (e) {
   failures++;
   console.error("\n✗ crashed:", (e as Error).message);
