@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Hex } from "viem";
 import { agentUrl } from "@/lib/env";
 import { useAgent, type AgentLog } from "@/lib/qagent";
+import { plainText } from "@/lib/plain";
 import { openTx } from "./TxSheet";
 
 export interface Toast {
@@ -101,7 +102,9 @@ export function LiveAgentToasts() {
     const fresh = log.data.filter((l) => l.id > seen.current! && TONE[l.kind]).sort((a, b) => a.id - b.id);
     seen.current = Math.max(seen.current, max);
     for (const l of fresh.slice(-2)) {
-      toast({ tone: TONE[l.kind]!, title: `${PREFIX[l.kind]}: ${l.title}`, detail: l.detail || undefined, tx: (l.tx_hash as Hex) || undefined });
+      // Only an error about an invoice is a failed payment; others are the agent's own housekeeping.
+      const prefix = l.kind === "ERROR" && l.invoice_id == null ? "Agent problem" : PREFIX[l.kind];
+      toast({ tone: TONE[l.kind]!, title: `${prefix}: ${l.title}`, detail: l.detail ? plainText(l.detail).slice(0, 140) : undefined, tx: (l.tx_hash as Hex) || undefined });
     }
   }, [log.data]);
   return null;

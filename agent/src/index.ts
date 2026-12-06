@@ -21,6 +21,7 @@ import { aiBaseUrl, askModelJson, invoiceRefHash, payeeNameHash, planRules, qage
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
+import { ensureSchema } from "./migrate";
 import { localSigner, remoteSigner, type Signer } from "./signer";
 
 export interface Env {
@@ -545,6 +546,7 @@ const TICK_NOW = "x-qagent-tick-now";
 
 export default {
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+    await ensureSchema(env.DB).catch(() => undefined);
     const res = await handle(request, env).catch((e) => json(env, { error: (e as Error).message }, 500));
     if (res.headers.get(TICK_NOW) && ctx) {
       res.headers.delete(TICK_NOW);
@@ -553,6 +555,6 @@ export default {
     return res;
   },
   async scheduled(_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }) {
-    ctx.waitUntil(runTick(env, "cron"));
+    ctx.waitUntil(ensureSchema(env.DB).catch(() => undefined).then(() => runTick(env, "cron")));
   },
 };
