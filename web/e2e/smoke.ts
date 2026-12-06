@@ -49,7 +49,7 @@ function check(name: string, ok: boolean, detail = "") {
 function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = false) {
   return `(() => {
     const RPC = ${JSON.stringify(RPC)};
-    let chainId = ${startChain};
+    let chainId = Number(sessionStorage.getItem("mock:chain") || ${startChain}); // a wallet keeps its chain across page loads
     // Decline only the very first switch request (the auto-prompt), even across reloads.
     let rejectNext = ${rejectFirstSwitch} && !sessionStorage.getItem("mock:declined");
     const listeners = {};
@@ -68,6 +68,7 @@ function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = fals
           window.__switchCalls++;
           if (rejectNext) { rejectNext = false; sessionStorage.setItem("mock:declined", "1"); const e = new Error("User rejected the request."); e.code = 4001; throw e; }
           chainId = parseInt(params[0].chainId, 16);
+          sessionStorage.setItem("mock:chain", String(chainId));
           emit("chainChanged", "0x" + chainId.toString(16));
           return null;
         }
@@ -79,6 +80,7 @@ function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = fals
         return body.result;
       },
     };
+    window.__setChainSilently = (n) => { chainId = n; sessionStorage.setItem("mock:chain", String(n)); }; // like a per-site network change that fires no event
     window.ethereum = provider;
     const info = { uuid: "0d9c1d6e-0000-4000-8000-00000000qa01", name: "MetaMask", icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>", rdns: "io.metamask" };
     const announce = () => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info, provider }) }));
@@ -208,8 +210,27 @@ async function networkSwitch(browser: Browser) {
   }
   const chain = await page.evaluate(() => (window as unknown as { ethereum: { request: (a: { method: string }) => Promise<string> } }).ethereum.request({ method: "eth_chainId" }));
   check("button switches the wallet to the app's chain", parseInt(chain, 16) === 31337, `now ${parseInt(chain, 16)}`);
+  // Detection without any action: on Home, a wallet that moves chain without an event is caught when the tab regains focus.
+  await page.goto(`${BASE}/`);
+  await page.waitForTimeout(2500);
+  check("Home: no banner while on the right chain", (await page.getByRole("button", { name: /^Switch to /i }).count()) === 0);
+  await page.evaluate(() => (window as unknown as { __setChainSilently: (n: number) => void }).__setChainSilently(56));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(2000);
+  check("Home: wrong chain detected within 2s, no transaction attempted", (await page.getByRole("button", { name: /^Switch to /i }).count()) > 0);
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
+
+  // A fresh session that connects on the wrong chain: the prompt comes by itself on Home, before anything else.
+  const fresh = await newPage(browser, { wallet: { chain: 56, rejectFirstSwitch: true } });
+  await fresh.page.goto(`${BASE}/`);
+  await fresh.page.waitForTimeout(1000);
+  await connect(fresh.page);
+  await fresh.page.waitForTimeout(3000);
+  const n = await fresh.page.evaluate(() => (window as unknown as { __switchCalls: number }).__switchCalls);
+  check("fresh connect on Home: switch prompted within 3s, before any action", n === 1, `${n} prompt(s)`);
+  check("fresh connect on Home: banner shown after declining", (await fresh.page.getByRole("button", { name: /^Switch to /i }).count()) > 0);
+  await fresh.ctx.close();
 }
 
 async function trySample(browser: Browser) {
