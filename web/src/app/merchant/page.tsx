@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorNote } from "@/components/ErrorNote";
+import { humanize, looksTechnical } from "@/lib/errors";
 import {
   checkVoucherOffline,
   currentStatus,
@@ -40,6 +42,20 @@ const BATCH = 20;
 const TRANSIENT = /already being redeemed|twice|busy|too many|daily limit|out of gas|isn't valid yet/i;
 const nowSec = () => Math.floor(Date.now() / 1000);
 
+/** The relayer answered, but not with results: say it plainly; the vouchers stay queued. */
+/** Settled vouchers beyond this many are folded away (anything still open is always shown). */
+const SHOWN = 8;
+
+class RelayDown extends Error {
+  constructor(detail?: string) {
+    super(
+      detail && !looksTechnical(detail)
+        ? `${detail} Your vouchers are safe and stay queued.`
+        : "The payment service is having a problem right now. Your vouchers are safe and stay queued; try Redeem again in a minute.",
+    );
+  }
+}
+
 export default function MerchantPage() {
   const { vault, chainId, net } = useVault();
   const online = useOnline();
@@ -56,6 +72,7 @@ export default function MerchantPage() {
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [redeeming, setRedeeming] = useState(false);
+  const [showAll, setShowAll] = useState(false);
 
   // Load what this phone remembers.
   useEffect(() => {
@@ -167,7 +184,7 @@ export default function MerchantPage() {
           /* not supported */
         }
       } catch (e) {
-        setBadCode(e instanceof VoucherFormatError ? e.message : "Couldn't read that code.");
+        setBadCode(e instanceof VoucherFormatError ? e.message : "Couldn't read that code. Ask the rider to show the QR again, or paste the whole code starting with qav1.");
       }
     },
     [line, accepted],
@@ -235,8 +252,8 @@ export default function MerchantPage() {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ codes: chunk.map((a) => encodeVoucher(a.voucher)) }),
         });
-        const body = (await res.json()) as { hash?: Hex; error?: string; results?: { status: "submitted" | "already" | "refused"; reason?: string }[] };
-        if (!body.results) throw new Error(body.error ?? `HTTP ${res.status}`);
+        const body = (await res.json().catch(() => ({}))) as { hash?: Hex; error?: string; results?: { status: "submitted" | "already" | "refused"; reason?: string }[] };
+        if (!body.results) throw new RelayDown(body.error);
         body.results.forEach((r, k) => {
           const id = chunk[k].voucher.voucherId;
           if (r.status === "submitted") update(id, { status: "relayed", txHash: body.hash, error: undefined });
@@ -257,7 +274,11 @@ export default function MerchantPage() {
         }
       } catch (e) {
         // The request itself failed (offline, relayer down): everything stays queued for next time.
-        for (const a of chunk) update(a.voucher.voucherId, { error: (e as Error).message });
+        const why =
+          e instanceof RelayDown
+            ? e.message
+            : "Couldn't reach the payment service. Your vouchers are safe and stay queued; they redeem when the connection is back.";
+        for (const a of chunk) update(a.voucher.voucherId, { error: why });
       }
     }
     setRedeeming(false);
@@ -300,7 +321,7 @@ export default function MerchantPage() {
         <button type="button" className={`btn ${line ? "secondary" : "big"}`} disabled={!online || !isAddress(me) || syncing || !vault} onClick={sync}>
           {syncing ? "Saving…" : !online ? "Go online to save the line" : line ? "Refresh line" : "Save line to this phone"}
         </button>
-        {syncError && <p className="err">{syncError}</p>}
+        <ErrorNote error={syncError} />
         {syncError && demo.merchant && me.toLowerCase() !== demo.merchant.toLowerCase() && net.key === "aevum" && (
           <button type="button" className="btn ghost small" onClick={() => setMe(demo.merchant!)}>
             Try with the demo merchant (Fuel station, Ikeja)
@@ -361,7 +382,7 @@ export default function MerchantPage() {
         <span className={online ? "online-pill" : "offline-pill"}>{online ? "Online" : "Offline: checking still works"}</span>
       </div>
 
-      {!vault && <p className="err">No vault configured on {net.label}.</p>}
+      {!vault && <ErrorNote error={`This app has no vault on ${net.label}. Switch to Aevum Testnet with the network picker at the top.`} />}
 
       <div className="grid-2">
         <div className="stack">
@@ -411,7 +432,7 @@ export default function MerchantPage() {
                     {!line && <p className="faint">Save your credit line first (step 1), while online.</p>}
                   </div>
                 )}
-                {badCode && <p className="err">{badCode}</p>}
+                <ErrorNote error={badCode} />
               </>
             )}
           </div>
@@ -428,7 +449,7 @@ export default function MerchantPage() {
           </button>
           {pending.length > 0 && !online && <p className="faint" style={{ marginTop: 8 }}>These redeem by themselves when this phone is back online.</p>}
           <ul className="feed" style={{ marginTop: 12 }}>
-            {accepted.map((a) => {
+            {(showAll ? accepted : accepted.filter((a, i) => i < SHOWN || currentStatus(a, now) !== "settled")).map((a) => {
               const status = currentStatus(a, now);
               return (
                 <li key={a.voucher.voucherId} style={{ gridTemplateColumns: "76px minmax(0,1fr) auto" }}>
@@ -436,8 +457,8 @@ export default function MerchantPage() {
                   <span className="stack" style={{ gap: 6 }}>
                     <strong className="num">{fmt(a.voucher.amount)} tUSD8</strong>
                     <Lifecycle status={status} txHash={a.txHash} compact />
-                    {a.error && <div className="detail err">{a.error}</div>}
-                    {status === "expired" && !a.error && <div className="detail err">Its time window closed before it was redeemed.</div>}
+                    {a.error && <div className="detail err">{humanize(a.error)}</div>}
+                    {status === "expired" && !a.error && <div className="detail err">Its time window closed before it was redeemed. Ask the rider for a new voucher.</div>}
                     {a.txHash && (
                       <div className="detail">
                         <TxLink hash={a.txHash}>{net.hasExplorer ? `View on explorer · ${short(a.txHash)}` : short(a.txHash)}</TxLink>
@@ -451,6 +472,11 @@ export default function MerchantPage() {
             })}
             {accepted.length === 0 && <li className="faint">None yet.</li>}
           </ul>
+          {accepted.length > SHOWN && (
+            <button type="button" className="btn ghost small" style={{ marginTop: 8 }} onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Show fewer" : `Show all ${accepted.length}`}
+            </button>
+          )}
         </div>
       </div>
     </main>
@@ -459,12 +485,12 @@ export default function MerchantPage() {
 
 /** What the receipt says happened to one voucher in a redeem / redeemBatch transaction. */
 function outcome(voucherId: Hex, status: "success" | "reverted", logs: Parameters<typeof parseEventLogs>[0]["logs"]): Partial<AcceptedVoucher> {
-  if (status !== "success") return { status: "queued", txHash: undefined, error: "The transaction reverted. It will be retried." };
+  if (status !== "success") return { status: "queued", txHash: undefined, error: "The payment didn't go through this time. Nothing was lost; it stays queued and is retried automatically." };
   const events = parseEventLogs({ abi: qagentVaultAbi, logs });
   const id = voucherId.toLowerCase();
   if (events.some((e) => e.eventName === "VoucherRedeemed" && e.args.voucherId.toLowerCase() === id)) return { status: "settled", error: undefined };
   const skipped = events.find((e) => e.eventName === "SettlementRejected" && e.args.key.toLowerCase() === id);
-  return { status: "rejected", error: skipped && skipped.eventName === "SettlementRejected" ? rejectionReason(skipped.args.errorSelector) : "Not settled by this transaction." };
+  return { status: "rejected", error: skipped && skipped.eventName === "SettlementRejected" ? rejectionReason(skipped.args.errorSelector) : "The vault didn't settle it. Ask the rider for a new voucher." };
 }
 
 function Verdict({

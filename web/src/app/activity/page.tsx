@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorNote } from "@/components/ErrorNote";
 import { qagentVaultAbi } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
 import { type Address, type Hex, type PublicClient } from "viem";
@@ -110,11 +111,11 @@ export default function ActivityPage() {
         </div>
       </div>
 
-      {!vault && <p className="err">No vault configured on {net.label}.</p>}
+      {!vault && <ErrorNote error={`This app has no vault on ${net.label}. Switch to Aevum Testnet with the network picker at the top.`} />}
 
       <div className="card">
         {feed.isLoading && <p className="faint">Reading the vault&apos;s events…</p>}
-        {feed.isError && <p className="err">Couldn&apos;t read the chain: {(feed.error as Error).message.split("\n")[0]}</p>}
+        {feed.isError && <ErrorNote error={feed.error} />}
         {feed.data && (
           <ul className="feed stacked">
             {items.map((i) => (

@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorNote } from "@/components/ErrorNote";
+import { humanize, serviceError, unreachable } from "@/lib/errors";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { agentUrl } from "@/lib/env";
@@ -74,15 +76,16 @@ export function AskBar() {
     try {
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (queue && token) headers.authorization = `Bearer ${token}`;
-      const res = await fetch(`${agentUrl}/api/ask`, { method: "POST", headers, body: JSON.stringify({ text: q, queue }) });
-      const body = (await res.json()) as Reply;
-      if (res.status === 404) throw new Error("The agent server hasn't been updated with Ask QAgent yet. Redeploy it (npx wrangler deploy in the agent folder).");
-      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      const res = await fetch(`${agentUrl}/api/ask`, { method: "POST", headers, body: JSON.stringify({ text: q, queue }) }).catch(() => {
+        throw new Error(unreachable("agent"));
+      });
+      const body = (await res.json().catch(() => ({}))) as Reply;
+      if (!res.ok || !body.intent) throw new Error(serviceError("agent", res.ok ? 502 : res.status, body.error));
       setReply(body);
       setAsked(q);
       if (queue) {
         if (body.queued) toast({ tone: "good", title: `Sent to the agent: ${body.invoice?.ref}`, detail: "The agent starts on it right away, inside the vault's rules" });
-        else toast({ tone: "bad", title: "Not sent", detail: "Check the admin token" });
+        else toast({ tone: "bad", title: "Not sent", detail: "The agent didn't accept it. Check the admin token, then try again." });
       }
     } catch (e) {
       setReply({ intent: "other", answer: "", error: (e as Error).message });
@@ -128,7 +131,7 @@ export function AskBar() {
 
       {reply && (
         <div className="ask-reply">
-          {reply.error && <p className="err">{reply.error}</p>}
+          <ErrorNote error={reply.error} />
           {reply.answer && <p className="ask-answer">{reply.answer}</p>}
 
           {reply.intent === "pay" && reply.invoice && (
@@ -156,7 +159,7 @@ export function AskBar() {
                     ? check.needsApproval
                       ? "The vault would hold this for your approval."
                       : "The live vault says it would pay this."
-                    : `The live vault would refuse this: ${check.reason}.`}
+                    : `The live vault would refuse this: ${humanize(check.reason)}`}
                 </p>
               ) : (
                 reply.check && <p className="faint">Couldn&apos;t ask the vault just now.</p>

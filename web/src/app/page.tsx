@@ -377,7 +377,7 @@ function Invoices() {
           </tbody>
         </table>
       </div>
-      {q.isError && <p className="err" style={{ padding: 22 }}>Can&apos;t reach the agent at {agentUrl}.</p>}
+      {q.isError && <ErrorNote error="The agent isn't answering right now, so its log can't be shown. Payments in the vault are unaffected. Refresh in a minute." />}
     </div>
   );
 }

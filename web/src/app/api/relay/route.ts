@@ -82,7 +82,7 @@ export async function POST(req: Request) {
 
   // Only networks the app is configured for, and only their Checkout.
   const net = networkFor(body.chainId);
-  if (!net) return fail("This network isn't enabled in the app.");
+  if (!net) return fail("This network isn't enabled in the app. Switch to Aevum Testnet and try again.");
   const account = relayerAccount(net.chain.id);
   const checkoutAddress = net.checkout;
   if (!account || !checkoutAddress) {
@@ -102,24 +102,24 @@ export async function POST(req: Request) {
     !isUint(amount) || !isUint(validAfter) || !isUint(validBefore) ||
     !(typeof signature === "string" && isHex(signature) && signature.length <= 2 + 65 * 2)
   ) {
-    return fail("Malformed payment request.");
+    return fail("The payment request was incomplete. Refresh the page and pay again.");
   }
   const from = getAddress(rawFrom);
   const value = BigInt(amount);
-  if (value !== parseUnits(priceOf(orderId), TUSD8_DECIMALS)) return fail("The amount doesn't match this order's price.");
+  if (value !== parseUnits(priceOf(orderId), TUSD8_DECIMALS)) return fail("The amount doesn't match this order's price. Refresh the page and pay again.");
 
   // tUSD8 accepts it only while validAfter < block.timestamp < validBefore.
   const now = BigInt(nowSeconds());
   if (BigInt(validAfter) >= now) return fail("This signature isn't valid yet. Check your device's clock and sign again.");
   if (BigInt(validBefore) <= now + BigInt(MIN_TIME_LEFT_SECONDS)) return fail("Your signature expired before it reached the relayer. Nothing was charged. Sign again.");
-  if (BigInt(validBefore) > now + BigInt(MAX_WINDOW_SECONDS)) return fail("Signature window is too long (max 1 hour).");
-  if (rateLimited(`relay:payer:${from.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many payments from this address. Wait a minute.", 429);
+  if (BigInt(validBefore) > now + BigInt(MAX_WINDOW_SECONDS)) return fail("The signature is valid for too long (max 1 hour). Refresh the page and sign again.");
+  if (rateLimited(`relay:payer:${from.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many payments from this wallet. Wait a minute, then try again.", 429);
 
   let v: bigint | undefined, r: Hex, s: Hex, yParity: number | undefined;
   try {
     ({ v, r, s, yParity } = parseSignature(signature));
   } catch {
-    return fail("Invalid signature.");
+    return fail("The signature doesn't match this payment. Nothing was charged. Sign again from the same wallet.");
   }
   const vNum = v !== undefined ? Number(v) : 27 + (yParity ?? 0);
 
@@ -128,7 +128,7 @@ export async function POST(req: Request) {
   const wallet = createWalletClient({ account, chain: net.chain, transport });
 
   const flightKey = `relay:${net.chain.id}:${orderId.toLowerCase()}`;
-  if (!claimInFlight(flightKey)) return fail("This order is already being submitted.", 409);
+  if (!claimInFlight(flightKey)) return fail("This order is already being paid. Wait a few seconds; the receipt appears when it settles.", 409);
   const refuse = (error: string, status = 400) => {
     releaseInFlight(flightKey);
     return fail(error, status);

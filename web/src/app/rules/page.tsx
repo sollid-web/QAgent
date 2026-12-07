@@ -1,5 +1,6 @@
 "use client";
 
+import { callJson } from "@/lib/service";
 import { normalizePayeeName, parsePasskeyPublicKey, passkeyAddress, payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { useState } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
@@ -606,13 +607,11 @@ function ManagedLines() {
     setMsg(null);
     try {
       const tok = token || sessionStorage.getItem("qagent:admin") || "";
-      const res = await fetch(`${agentUrl}/api/lines`, {
+      await callJson("agent", `${agentUrl}/api/lines`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${tok}` },
         body: JSON.stringify({ merchant: f.merchant, issuer: f.issuer, label: f.label, target: f.target, refillBelow: f.refillBelow, durationHours: Number(f.hours), active }),
       });
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       try {
         sessionStorage.setItem("qagent:admin", tok);
       } catch {
@@ -734,7 +733,8 @@ function ManagedLines() {
         >
           {busy ? "Saving…" : "Let the agent manage this line"}
         </button>
-        {msg && <p className={msg.ok ? "ok-text" : "err"}>{msg.text}</p>}
+        {msg?.ok && <p className="ok-text">{msg.text}</p>}
+        {msg && !msg.ok && <ErrorNote error={msg.text} />}
       </div>
     </div>
   );

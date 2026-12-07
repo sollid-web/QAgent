@@ -27,6 +27,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { encodeVoucher, qagentVaultAbi, randomId, redeemBatchArgs, signVoucher } from "@aevum-kit/aevum";
 
+import { looksTechnical } from "../src/lib/errors";
+
 const BASE = process.env.BASE_URL ?? "http://localhost:3100";
 const RPC = process.env.RPC ?? "http://127.0.0.1:8545";
 const VAULT = getAddress(process.env.VAULT ?? "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512");
@@ -46,7 +48,7 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 /** An EIP-1193 wallet in the page: owner account, starts on `startChain`, forwards everything else to anvil. */
-function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = false) {
+function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = false, rejectTx = false) {
   return `(() => {
     const RPC = ${JSON.stringify(RPC)};
     let chainId = Number(sessionStorage.getItem("mock:chain") || ${startChain}); // a wallet keeps its chain across page loads
@@ -73,6 +75,7 @@ function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = fals
           return null;
         }
         if (method === "wallet_addEthereumChain") return null;
+        if (${rejectTx} && method === "eth_sendTransaction") { const e = new Error("User rejected the request."); e.code = 4001; throw e; }
         if (${noGas} && method === "eth_sendTransaction") { const e = new Error("insufficient funds for gas * price + value: have 0 want 21000000000000"); e.code = -32000; throw e; }
         const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: params || [] }) });
         const body = await res.json();
@@ -98,13 +101,40 @@ async function connect(page: Page) {
   await page.waitForTimeout(1500);
 }
 
-async function newPage(browser: Browser, opts: { wallet?: { chain: number; rejectFirstSwitch: boolean; noGas?: boolean } } = {}) {
+async function newPage(browser: Browser, opts: { wallet?: { chain: number; rejectFirstSwitch: boolean; noGas?: boolean; rejectTx?: boolean } } = {}) {
   const ctx: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  if (opts.wallet) await ctx.addInitScript(mockWallet(opts.wallet.chain, opts.wallet.rejectFirstSwitch, opts.wallet.noGas));
+  if (opts.wallet) await ctx.addInitScript(mockWallet(opts.wallet.chain, opts.wallet.rejectFirstSwitch, opts.wallet.noGas, opts.wallet.rejectTx));
+  // The smoke build points at an agent that isn't there; sections that need answers route it themselves.
+  await ctx.route("http://agent.invalid/**", (r) => r.abort("connectionrefused"));
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  // Every section ends with the error audit: whatever problem is on screen must be in plain words with a next step.
+  const close = ctx.close.bind(ctx);
+  ctx.close = async (...a: Parameters<BrowserContext["close"]>) => {
+    for (const p of ctx.pages()) await audit(p, new URL(p.url()).pathname);
+    return close(...a);
+  };
   return { ctx, page, errors };
+}
+
+/** Words that tell a person what to do next. An error without one is a dead end. */
+const NEXT_STEP = /try|tap|ask|check|switch|connect|get |wait|open|enter|use |refresh|reload|nothing (to do|was)|deposit|raise|lower|top up|register|approve|sign|copy|pick|make|don.t accept|resume|tell|redeem|reconnect|scan|paste|send|stay(s)? queued|faucet|→/i;
+
+/** What a person sees as a problem on this page right now: error notes, alerts and red toasts. */
+async function problemsOnScreen(page: Page): Promise<string[]> {
+  const t = await page.locator(".err:visible, [role=alert]:visible, .toast.bad:visible").allInnerTexts().catch(() => [] as string[]);
+  return [...new Set(t.map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean))];
+}
+
+/** The error audit: no technical text, and every problem says what to do. */
+async function audit(page: Page, where: string, opts: { expect?: RegExp } = {}) {
+  const shown = await problemsOnScreen(page);
+  const technical = shown.filter(looksTechnical);
+  const deadEnds = shown.filter((t) => !NEXT_STEP.test(t));
+  if (opts.expect) check(`${where}: explains it`, shown.some((t) => opts.expect!.test(t)), shown.join(" | ").slice(0, 200) || "nothing shown");
+  check(`${where}: errors in plain words (${shown.length} on screen)`, technical.length === 0, technical.join(" | ").slice(0, 200));
+  check(`${where}: every error says what to do`, deadEnds.length === 0, deadEnds.join(" | ").slice(0, 200));
 }
 
 /* ------------------------------------------------------------------ */
@@ -302,7 +332,7 @@ async function rulesRevoke(browser: Browser) {
   await page.waitForTimeout(6000);
   const shopLine = (await pubClientLine(shop)) as unknown as readonly [Address, bigint, bigint];
   const { passkeyAddress } = await import("@aevum-kit/aevum");
-  check("line opened for the passkey rider from the app", shopLine[2] === 500_000n && shopLine[0] === passkeyAddress(`0x${pkText.slice(2, 66)}`, `0x${pkText.slice(66)}`));
+  check("line opened for the passkey rider from the app", shopLine[2] === 500_000n && shopLine[0] === passkeyAddress(`0x${pkText.slice(2, 66)}`, `0x${pkText.slice(66)}`), `line ${shopLine[2]} · on screen: ${(await problemsOnScreen(page)).join(" | ").slice(0, 200)}`);
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await page.screenshot({ path: "e2e/out-rules.png", fullPage: true });
   await ctx.close();
@@ -387,6 +417,113 @@ async function faucetLink(browser: Browser) {
   await ctx.close();
 }
 
+/** Breaks things on purpose (servers down, busy, broken; wallet says no) and audits what the person sees. */
+async function errorAudit(browser: Browser) {
+  console.log("\n7. Every error: plain words + what to do");
+
+  // Agent down: Home's log and the Evidence page.
+  {
+    const { ctx, page } = await newPage(browser);
+    await page.goto(`${BASE}/`);
+    await page.waitForTimeout(6000);
+    await audit(page, "agent down → Home", { expect: /agent/i });
+    await page.goto(`${BASE}/evidence`);
+    await page.waitForTimeout(6000);
+    await audit(page, "agent down → Evidence", { expect: /agent/i });
+    await ctx.close();
+  }
+
+  // Ask QAgent when the agent is down, busy, broken, or answers with a raw database error.
+  const answers: [string, (r: import("playwright").Route) => Promise<void>, RegExp][] = [
+    ["agent unreachable", (r) => r.abort("connectionrefused"), /Couldn't reach the agent/],
+    ["agent busy (429)", (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: "rate limited" }) }), /busy/],
+    ["agent crashed (500, HTML page)", (r) => r.fulfill({ status: 500, contentType: "text/html", body: "<html>Internal Server Error</html>" }), /having a problem/],
+    ["agent database error (500, D1_ERROR)", (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "D1_ERROR: no such table: invoices: SQLITE_ERROR" }) }), /having a problem/],
+    ["agent out of date (404)", (r) => r.fulfill({ status: 404, contentType: "text/plain", body: "Not found" }), /out of date/],
+  ];
+  for (const [name, handler, want] of answers) {
+    const { ctx, page, errors } = await newPage(browser);
+    await ctx.route("http://agent.invalid/api/ask", handler);
+    await page.goto(`${BASE}/`);
+    await page.waitForTimeout(2000);
+    const ask = page.locator("section[aria-label='Ask QAgent'] input.field");
+    if ((await ask.count()) === 0) {
+      check(`Ask: ${name}`, false, "Ask box not on Home");
+      await ctx.close();
+      continue;
+    }
+    await ask.fill("Pay Mama Nkechi 0.2 for the rice");
+    await ask.press("Enter");
+    await page.waitForTimeout(2500);
+    await audit(page, `Ask, ${name}`, { expect: want });
+    check(`Ask, ${name}: no page errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
+    await ctx.close();
+  }
+
+  // Plain-words rules when the agent answers garbage.
+  {
+    const { ctx, page } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
+    await ctx.route("http://agent.invalid/api/plan", (r) => r.fulfill({ status: 502, contentType: "text/html", body: "<html>Bad gateway</html>" }));
+    await page.goto(`${BASE}/rules`);
+    await page.waitForTimeout(1500);
+    await connect(page);
+    const box = page.locator("textarea.field").first();
+    if (await box.count()) {
+      await box.fill("Pause the agent");
+      await page.getByRole("button", { name: "Show me the changes" }).click();
+      await page.waitForTimeout(2500);
+      await audit(page, "Rules in plain words, agent broken", { expect: /agent/i });
+    } else check("Rules in plain words box present", false);
+    await ctx.close();
+  }
+
+  // The wallet says no.
+  {
+    const { ctx, page } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false, rejectTx: true } });
+    await page.goto(`${BASE}/rules`);
+    await page.waitForTimeout(1500);
+    await connect(page);
+    await page.waitForTimeout(1500);
+    await page.getByLabel("Merchant or rider key address").fill(privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address);
+    await page.waitForTimeout(800);
+    await page.getByRole("button", { name: "Approve rider key" }).click();
+    await page.waitForTimeout(2500);
+    await audit(page, "wallet declined", { expect: /cancelled.*Nothing was sent/ });
+    await ctx.close();
+  }
+
+  // The chain's RPC is down: pages that read the vault.
+  for (const path of ["/activity", "/merchant", "/rider", "/rules"]) {
+    const { ctx, page } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
+    await ctx.route(`${RPC}/**`, (r) => r.abort("connectionrefused"));
+    await ctx.route(RPC, (r) => r.abort("connectionrefused"));
+    await page.goto(`${BASE}${path}`);
+    await page.waitForTimeout(9000);
+    // Pages that read the chain as soon as they open must say so; the rider's page only reads once a merchant is entered.
+    await audit(page, `network down → ${path}`, path === "/rider" ? {} : { expect: /Couldn't reach/ });
+    await ctx.close();
+  }
+
+  // A merchant pastes something that isn't a voucher.
+  {
+    const { ctx, page } = await newPage(browser);
+    await page.goto(`${BASE}/merchant`);
+    await page.waitForTimeout(1500);
+    await page.locator("input.field").first().fill(MERCHANT);
+    await page.waitForTimeout(2500);
+    const code = page.locator("input[placeholder='qav1.…'], textarea[placeholder='qav1.…']").first();
+    if (await code.count()) {
+      await page.getByText("Got the code by message? Paste it").click();
+      await code.fill("hello this is not a voucher");
+      await code.press("Enter").catch(() => {});
+      await page.getByRole("button", { name: /check|accept|read/i }).first().click().catch(() => {});
+      await page.waitForTimeout(1500);
+      await audit(page, "not a voucher", { expect: /voucher|code/i });
+    } else check("voucher paste box present", false);
+    await ctx.close();
+  }
+}
+
 /* ------------------------------------------------------------------ */
 
 const only = process.argv[2];
@@ -398,6 +535,7 @@ try {
   if (!only || only === "merchant") await merchantBatch(browser);
   if (!only || only === "recovery") await merchantRecovery(browser);
   if (!only || only === "faucet") await faucetLink(browser);
+  if (!only || only === "errors") await errorAudit(browser);
 } catch (e) {
   failures++;
   console.error("\n✗ crashed:", (e as Error).message);

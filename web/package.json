@@ -9,7 +9,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "smoke": "tsx e2e/smoke.ts"
+    "smoke": "tsx e2e/smoke.ts",
+    "test:errors": "tsx --test e2e/errors.test.ts"
   },
   "dependencies": {
     "@aevum-kit/aevum": "workspace:*",

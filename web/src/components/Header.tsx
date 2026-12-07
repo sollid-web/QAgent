@@ -7,6 +7,7 @@ import { networks, repoUrl } from "@/lib/env";
 import { useEffect, useState } from "react";
 import { GitHubIcon } from "./Icons";
 import { WalletButton } from "./WalletButton";
+import { NetworkTrouble } from "./NetworkTrouble";
 import { useNetwork } from "@/lib/network";
 
 const links = [
@@ -149,6 +150,7 @@ export function Header() {
           </div>
         </div>
       )}
+      {!wrongNetwork && <NetworkTrouble />}
       {wrongNetwork && (
         <div className="banner switch-banner" role="alert">
           <div className="shell">

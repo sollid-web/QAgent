@@ -1,5 +1,6 @@
 "use client";
 
+import { callJson } from "./service";
 import { getLogsChunked, qagentVaultAbi, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -217,22 +218,17 @@ export function useAgent<T>(path: string, refetchInterval = 10_000) {
     enabled: Boolean(agentUrl),
     refetchInterval,
     queryFn: async (): Promise<T> => {
-      const res = await fetch(`${agentUrl}${path}`);
-      if (!res.ok) throw new Error(`agent HTTP ${res.status}`);
-      return res.json();
+      return callJson<T>("agent", `${agentUrl}${path}`);
     },
   });
 }
 
 export async function postInvoice(token: string, body: unknown) {
-  const res = await fetch(`${agentUrl}/api/invoices`, {
+  return callJson<{ error?: string; invoice?: { ref: string } }>("agent", `${agentUrl}/api/invoices`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
-  const json = (await res.json().catch(() => ({}))) as { error?: string; invoice?: { ref: string } };
-  if (!res.ok) throw new Error(json.error ?? `agent HTTP ${res.status}`);
-  return json;
 }
 
 export const ago = (ts: number) => {

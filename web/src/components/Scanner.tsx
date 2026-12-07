@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorNote } from "@/components/ErrorNote";
 import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
 
@@ -55,7 +56,7 @@ export function Scanner({ onResult, onClose }: { onResult: (text: string) => voi
 
   return (
     <div className="stack" style={{ gap: 10 }}>
-      {error ? <p className="err">{error}</p> : <video ref={video} className="scan" muted playsInline />}
+      {error ? <ErrorNote error={error} /> : <video ref={video} className="scan" muted playsInline />}
       <button type="button" className="btn ghost small" onClick={onClose}>
         Stop camera
       </button>

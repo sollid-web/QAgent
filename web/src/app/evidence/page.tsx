@@ -1,5 +1,7 @@
 "use client";
 
+import { callJson } from "@/lib/service";
+import { ErrorNote } from "@/components/ErrorNote";
 import { useQuery } from "@tanstack/react-query";
 import type { Hex } from "viem";
 import { TxLink } from "@/components/TxSheet";
@@ -43,9 +45,7 @@ export default function EvidencePage() {
     queryKey: ["evidence"],
     enabled: Boolean(agentUrl),
     queryFn: async () => {
-      const res = await fetch(`${agentUrl}/api/evidence`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json()) as Evidence;
+      return callJson<Evidence>("agent", `${agentUrl}/api/evidence`);
     },
   });
   const e = q.data;
@@ -63,9 +63,9 @@ export default function EvidencePage() {
           <p className="lede">Every invoice the agent was given, what the vault decided, the offline vouchers paid out, and how long the agent has been running.</p>
         </div>
       </div>
-      {!agentUrl && <p className="err">No agent configured.</p>}
+      {!agentUrl && <ErrorNote error="This copy of the app isn't connected to an agent, so there's no evidence to show. The vault's own record is on Activity." />}
       {q.isLoading && <p className="faint">Loading the evidence…</p>}
-      {q.isError && <p className="err">Couldn&apos;t reach the agent: {(q.error as Error).message}</p>}
+      {q.isError && <ErrorNote error="The agent isn't answering right now, so the evidence can't be loaded. Refresh in a minute; the vault's own record is on Activity." />}
       {e && (
         <>
           <section className="stats" aria-label="Summary">

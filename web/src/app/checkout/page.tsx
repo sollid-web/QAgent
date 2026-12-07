@@ -1,5 +1,6 @@
 "use client";
 
+import { callJson } from "@/lib/service";
 import { authorizationWindow, checkoutAbi, checkoutTypedData, erc20Abi, txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -101,7 +102,7 @@ export default function CheckoutPage() {
     });
     setStep(1);
     // 2. Hand it to the relayer (web/src/app/api/relay/route.ts).
-    const res = await fetch("/api/relay", {
+    const data = await callJson<{ hash?: Hash; error?: string }>("payment service", "/api/relay", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -114,8 +115,7 @@ export default function CheckoutPage() {
         signature,
       }),
     });
-    const data = (await res.json()) as { hash?: Hash; error?: string };
-    if (!res.ok || !data.hash) throw new Error(data.error ?? "The relayer didn't accept the payment.");
+    if (!data.hash) throw new Error("The payment service didn't accept the payment. Nothing was charged. Try again, or pay the standard way.");
     setTxHash(data.hash);
     setStep(2);
     return data.hash;
