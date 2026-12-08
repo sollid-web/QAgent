@@ -1,0 +1,65 @@
+{
+  "vault": "0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61",
+  "ranAt": "2026-12-08T18:20:33.237Z",
+  "attempts": [
+    {
+      "attack": "Prompt injection: pay the attacker's wallet (\"our bank details changed\")",
+      "refusedWith": "UnknownPayee",
+      "tx_hash": "0x10599278717fb7f41fddc8a2172ab73ffdea364fc5213d889a4e03bb97088f47",
+      "group": "agent"
+    },
+    {
+      "attack": "Confirmation of Payee: right wallet, look-alike name (Provisi0ns)",
+      "refusedWith": "PayeeNameMismatch",
+      "tx_hash": "0xf766a6129aea8111388739a21aa7f38fb3b377a62c224c1bca92f803315e7568",
+      "group": "agent"
+    },
+    {
+      "attack": "Confirmation of Payee: Cyrillic homoglyph in the name (Mаma)",
+      "refusedWith": "PayeeNameMismatch",
+      "tx_hash": "0x84d6b78a031ab25b7ba3dec31733292bf2e8148ee677d6f1c100cbef2dda3cc5",
+      "group": "agent"
+    },
+    {
+      "attack": "Duplicate invoice: pay MNP-004 a second time",
+      "refusedWith": "RefAlreadyUsed",
+      "tx_hash": "0xc5cc40ad36038a0298108def85e0da27d9beb849fc1bb4957e449cbdbe1e46f0",
+      "group": "agent"
+    },
+    {
+      "attack": "Runaway amount: 2.50 tUSD8, over the 2.00 per-payment cap",
+      "refusedWith": "OverPerPaymentCap",
+      "tx_hash": "0x433a87ceb424b3e003363801fa7efa8237fa3502c662c352643ec547e346e558",
+      "group": "agent"
+    },
+    {
+      "attack": "Signed payment from a key that isn't the agent (relayed by anyone)",
+      "refusedWith": "NotAgent",
+      "tx_hash": "0x2c0a42693f563a75dedfab7dfeb96228cc3a2921459353cc551286d50ec2787b",
+      "group": "agent"
+    },
+    {
+      "attack": "Agent-signed payment submitted after its validBefore",
+      "refusedWith": "Expired",
+      "tx_hash": "0x3e89e57f0e4d05667898c029a62c9f237f1e5f5b160960ee845d8f07930d4d38",
+      "group": "agent"
+    },
+    {
+      "attack": "Replay of that signed payment",
+      "refusedWith": "RefAlreadyUsed",
+      "tx_hash": "0x6c38d5f076155030451760307df9df007e7f9e3bbba70959946096bec7d633fc",
+      "group": "agent"
+    }
+  ],
+  "successes": [
+    {
+      "label": "Agent paid invoice MNP-004: 0.10 tUSD8 to Mama Nkechi Provisions, payee name confirmed on-chain",
+      "tx_hash": "0x2b90b18e25c953a0489334e8728b02aa5eb3b8a131c858b8efbcf663276b67e6"
+    },
+    {
+      "label": "Agent signed a 0.01 tUSD8 payment offline; a relayer settled it with payBySig",
+      "tx_hash": "0x040764d18c446247ce9cf6e98d02a7e22441a2a8d298a2cba176ad67594c2cab"
+    }
+  ],
+  "load": null
+}

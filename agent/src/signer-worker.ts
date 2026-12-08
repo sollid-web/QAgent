@@ -3,13 +3,14 @@
  *
  *   GET  /address  -> { address }
  *   POST /sign     -> { signed }   body: SignRequest, header: Authorization: Bearer SIGNER_TOKEN
+ *   POST /sign-userop -> { signature }  body: SignUserOpRequest (only if SMART_ACCOUNT is set)
  *
  * It signs only QAgentVault.pay / openLine / extendLine / closeLine on the configured chain and
  * vault, with capped gas, and only when the calldata still matches the digest recorded at the dry run.
  */
 import { getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { SignerRefused, signPayTx, type SignRequest } from "./signer";
+import { SignerRefused, signPayTx, signUserOp, type SignRequest, type SignUserOpRequest } from "./signer";
 
 export interface SignerEnv {
   AGENT_PRIVATE_KEY: string;
@@ -18,6 +19,9 @@ export interface SignerEnv {
   VAULT_ADDRESS: string;
   MAX_GAS?: string;
   MAX_GAS_PRICE_GWEI?: string;
+  /** QAgentSessionAccount whose session key is AGENT_PRIVATE_KEY. Unset: /sign-userop is off. */
+  SMART_ACCOUNT?: string;
+  MAX_USEROP_GAS?: string;
 }
 
 const json = (body: unknown, status = 200) =>
@@ -51,6 +55,23 @@ export default {
           maxGasPrice: BigInt(Number(env.MAX_GAS_PRICE_GWEI ?? "20") * 1e9),
         });
         return json({ signed });
+      } catch (e) {
+        const msg = e instanceof SignerRefused ? e.message : "bad request";
+        return json({ error: msg }, 403);
+      }
+    }
+    if (url.pathname === "/sign-userop" && request.method === "POST") {
+      if (!env.SMART_ACCOUNT) return json({ error: "no smart account configured" }, 404);
+      try {
+        const req = (await request.json()) as SignUserOpRequest;
+        const signature = await signUserOp(key, req, {
+          chainId: Number(env.CHAIN_ID),
+          vault: getAddress(env.VAULT_ADDRESS),
+          account: getAddress(env.SMART_ACCOUNT),
+          maxGas: BigInt(env.MAX_USEROP_GAS ?? "1500000"),
+          maxGasPrice: BigInt(Number(env.MAX_GAS_PRICE_GWEI ?? "20") * 1e9),
+        });
+        return json({ signature });
       } catch (e) {
         const msg = e instanceof SignerRefused ? e.message : "bad request";
         return json({ error: msg }, 403);

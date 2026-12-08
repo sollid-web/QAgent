@@ -22,6 +22,7 @@ import { APPROVAL_TTL_SECONDS, payeeNameHash, qagentVaultAbi, REQUEST_STATUS, TU
 import { log, setStatus, type Database, type InvoiceRow } from "./db";
 import { manageLines, type LineTickResult } from "./lines";
 import { payDigest, type Signer } from "./signer";
+import { prepareUserOp, sendUserOp, waitUserOp } from "./userop";
 
 export interface EngineDeps {
   db: Database;
@@ -32,6 +33,11 @@ export interface EngineDeps {
   now: () => number;
   /** Invoices handled per tick, so one tick stays well inside the Worker's time limit. */
   batch?: number;
+  /**
+   * EXECUTION_MODE=userop: pay through this QAgentSessionAccount via the ERC-4337 bundler, signed by
+   * the signer's session key. If the bundler can't take the operation, the direct path runs instead.
+   */
+  userOp?: { account: Address; bundlerUrl: string };
 }
 
 export interface TickResult {
@@ -153,6 +159,36 @@ async function handleInvoice(deps: EngineDeps, inv: InvoiceRow, result: TickResu
   await setStatus(db, now, inv.id, "submitting", { digest });
 
   try {
+    let hash: Hex | null = null;
+    if (deps.userOp && deps.signer.signUserOp) {
+      // 3a. As a UserOperation from the agent's smart account (session key, QDay's bundler).
+      try {
+        const { account, bundlerUrl } = deps.userOp;
+        const op = await prepareUserOp(client, { account, vault, inner: data, bundlerUrl });
+        op.signature = await deps.signer.signUserOp({ chainId: deps.chainId, userOp: op, digest });
+        await log(db, now, "SIGN", `Signed ${inv.ref} as a UserOperation`, `session key of smart account ${account}, nonce ${op.nonce}`, inv.id);
+        const opHash = await sendUserOp(bundlerUrl, op);
+        await setStatus(db, now, inv.id, "submitting", { reason: `UserOperation ${opHash}` });
+        const out = await waitUserOp(bundlerUrl, opHash, { timeoutMs: 45_000 });
+        await setStatus(db, deps.now(), inv.id, "submitting", { tx_hash: out.transactionHash });
+        if (!out.success) {
+          result.failed++;
+          await setStatus(db, deps.now(), inv.id, "failed", { reason: "UserOperation reverted" });
+          await log(db, deps.now(), "ERROR", `${inv.ref} reverted on-chain`, `UserOperation ${opHash}`, inv.id, out.transactionHash);
+          return;
+        }
+        hash = out.transactionHash;
+      } catch (e) {
+        const sent = (await db.prepare("SELECT reason FROM invoices WHERE id = ?").bind(inv.id).first<{ reason: string | null }>())?.reason;
+        if (sent?.startsWith("UserOperation 0x")) throw e; // already with the bundler: reconcile() decides
+        await log(db, deps.now(), "TICK", `Bundler unavailable for ${inv.ref}; paying directly`, (e as Error).message.slice(0, 200), inv.id);
+      }
+    }
+    if (hash) {
+      await recordReceipt(deps, inv, amount, hash, result);
+      return;
+    }
+
     // 3. Signed by the separate signer, which re-checks the fingerprint.
     const from = await deps.signer.address();
     const [nonce, gasPrice, gas] = await Promise.all([
@@ -174,8 +210,19 @@ async function handleInvoice(deps: EngineDeps, inv: InvoiceRow, result: TickResu
     await log(db, now, "SIGN", `Signed ${inv.ref}`, `signer ${from}, nonce ${nonce}`, inv.id);
 
     // 4. Broadcast and record the outcome.
-    const hash = await client.sendRawTransaction({ serializedTransaction: signed });
-    await setStatus(db, now, inv.id, "submitting", { tx_hash: hash });
+    const sentHash = await client.sendRawTransaction({ serializedTransaction: signed });
+    await setStatus(db, now, inv.id, "submitting", { tx_hash: sentHash });
+    await recordReceipt(deps, inv, amount, sentHash, result);
+  } catch (e) {
+    // Leave it in `submitting`: reconcile() decides from chain state whether it went through.
+    await log(db, deps.now(), "ERROR", `Could not send ${inv.ref}`, (e as Error).message, inv.id);
+  }
+}
+
+/** Wait for the transaction, then mark the invoice paid, waiting for approval, or failed. */
+async function recordReceipt(deps: EngineDeps, inv: InvoiceRow, amount: bigint, hash: Hex, result: TickResult) {
+  const { db, client, vault } = deps;
+  {
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 45_000 });
     if (receipt.status !== "success") {
       result.failed++;
@@ -184,7 +231,8 @@ async function handleInvoice(deps: EngineDeps, inv: InvoiceRow, result: TickResu
       return;
     }
     let requestId: number | null = null;
-    for (const l of receipt.logs) {
+    // A bundle transaction can carry other contracts' events: read only the vault's.
+    for (const l of receipt.logs.filter((x) => x.address.toLowerCase() === vault.toLowerCase())) {
       try {
         const ev = decodeEventLog({ abi: qagentVaultAbi, data: l.data, topics: l.topics });
         if (ev.eventName === "ApprovalRequested") requestId = Number(ev.args.id);
@@ -201,9 +249,6 @@ async function handleInvoice(deps: EngineDeps, inv: InvoiceRow, result: TickResu
       await setStatus(db, deps.now(), inv.id, "paid", { reason: "" });
       await log(db, deps.now(), "EXEC", `Paid ${inv.ref}`, `${fmt(amount)} to ${inv.payee_name}`, inv.id, hash);
     }
-  } catch (e) {
-    // Leave it in `submitting`: reconcile() decides from chain state whether it went through.
-    await log(db, deps.now(), "ERROR", `Could not send ${inv.ref}`, (e as Error).message, inv.id);
   }
 }
 

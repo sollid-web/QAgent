@@ -1,12 +1,14 @@
 # QAgent
 
-**An AI payments agent for businesses, on QDay Aevum testnet (chain 44005), that can't be talked into paying the wrong person, and that keeps paying merchants when the network drops.**
+**Offline merchant payments backed by reserved on-chain credit lines + WebAuthn passkeys, managed by an AI agent that cannot be tricked into mispaying.**
 
-Built for Aevum Builder Challenge #1 · tUSD8 · Track: Native AI Assistants (and Decentralized Payments)
+- **Offline, guaranteed.** A rider signs a voucher with a fingerprint and no signal; the merchant checks it on its own phone, offline, against money the vault has already **reserved for that merchant**. It cannot bounce.
+- **The AI only proposes.** The agent reads invoices with an LLM, but the vault confirms the payee's name on-chain and enforces caps, approvals and a pause switch. In our red team the AI was fooled 9 times out of 18; the attacker was paid **0** times.
+- **Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v4 [`0xE4880562…2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), source verified on the explorer.
 
-> Work in progress. Build window: Nov 16 – Dec 11, 2026.
->
-> **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence. **Security:** [SECURITY.md](SECURITY.md) covers threats, controls, our review findings and the tests.
+**Try it, no wallet needed:** https://qagent-testnet.vercel.app/try · **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence · **Security:** [SECURITY.md](SECURITY.md)
+
+Built for Aevum Builder Challenge #1 · Tracks: Native AI Assistants · Confirmation of Payee · Decentralized Payments
 
 ## The problem
 
@@ -65,7 +67,7 @@ invoice text ──► AI reader ──► invoice queue (D1)
 
 ```bash
 cd agent
-pnpm test        # 28 tests, including full runs against a local chain
+pnpm test        # 51 tests, including full runs against a local chain
 ```
 
 Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file (`wrangler secret bulk` takes them all from one JSON file), then `pnpm deploy:signer` and `pnpm deploy:agent`. The daemon reaches the signer through a service binding, so the signer has no public URL.
@@ -115,7 +117,8 @@ forge coverage --ir-minimum --report summary    # 100% branches on QAgentVault
 
 | Contract | Address on Aevum testnet |
 |---|---|
-| QAgentVault v3 | [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562) (block 4817433, passkey riders) |
+| QAgentVault v4 (live) | [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), source verified (deploy tx [`0x2c89…51d8`](https://explorer-test.qday.info/tx/0x2c89f08fb1d0bed2d8784c421245694779ba17a4b4a263d53d55aeaa50a751d8), block 5204049): passkey riders, EIP-3009 voucher windows, `payBySig`, batch settlement, `revokeIssuer` |
+| QAgentVault v3 (earlier) | [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (block 4817433, passkey riders) |
 | QAgentVault v2 (earlier) | [`0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) (deploy tx [`0xd12e…f09d`](https://explorer-test.qday.info/tx/0xd12e73a2d06b0c9b3d80541493899762724146316de872c4b16a24acbb60f09d), block 4641232) |
 | tUSD8 | `0x456569838f1d43009A91ebA4263147Afd7233483` |
 

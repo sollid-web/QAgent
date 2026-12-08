@@ -7,7 +7,7 @@ import { repoUrl } from "@/lib/env";
 export const metadata: Metadata = { title: "Docs" };
 
 const EXPLORER = "https://explorer-test.qday.info";
-const VAULT = "0xd3938c885348759723e5a8fa032c1ce4800c4562";
+const VAULT = "0xe4880562f4955afb9fb963fb85a517ae2f0b3f61";
 const HACKATHON_URL = "https://dorahacks.io/hackathon/qday/detail";
 
 const sections = [
@@ -198,7 +198,7 @@ export default function DocsPage() {
                   <tr>
                     <th scope="row">Source</th>
                     <td>
-                      <a href={`${EXPLORER}/address/${VAULT}#code`} target="_blank" rel="noreferrer">verified on the explorer</a> · v3 (passkey riders), deployed at block 4817433
+                      <a href={`${EXPLORER}/address/${VAULT}#code`} target="_blank" rel="noreferrer">verified on the explorer</a> · v4 (passkey riders, voucher windows, batch settlement), deployed at block 5204049
                     </td>
                   </tr>
                   <tr>

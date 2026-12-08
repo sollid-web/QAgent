@@ -564,3 +564,12 @@ body { min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
 .check-list .ok { color: var(--good); }
 .check-list .no { color: var(--bad); }
 .check-list .sim { color: var(--warn); }
+
+/* Proof & red-team scorecard (components/ProofScorecard.tsx): wraps on phones, no sideways scroll. */
+.card ul.scorecard-list { list-style: none; padding: 0; margin: 14px 0 0; gap: 0; }
+.scorecard-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
+.scorecard-list li > .muted { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 640px) {
+  .scorecard-list li { grid-template-columns: 1fr auto; }
+  .scorecard-list li > .muted { grid-column: 1 / -1; grid-row: 2; }
+}

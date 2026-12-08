@@ -17,12 +17,13 @@
  *   POST /api/tick       run one cycle now
  */
 import { createPublicClient, defineChain, formatUnits, getAddress, http, isAddress, parseUnits, type Address } from "viem";
-import { aiBaseUrl, askModelJson, invoiceRefHash, payeeNameHash, planRules, qagentVaultAbi, TUSD8_DECIMALS, type ReaderOptions } from "@aevum-kit/aevum";
+import { aiBaseUrl, askModelJson, invoiceRefHash, ONCHAIN_PROOFS, payeeNameHash, planRules, qagentVaultAbi, TUSD8_DECIMALS, type ReaderOptions } from "@aevum-kit/aevum";
 import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
 import { ensureSchema } from "./migrate";
 import { localSigner, remoteSigner, type Signer } from "./signer";
+import { DEFAULT_BUNDLER_URL } from "./userop";
 
 export interface Env {
   DB: Database;
@@ -44,6 +45,11 @@ export interface Env {
   ANTHROPIC_API_KEY?: string;
   AI_MODEL?: string;
   ALLOWED_ORIGIN?: string;
+  /** "direct" (default): the agent's EOA sends vault.pay. "userop": via SMART_ACCOUNT and the bundler. */
+  EXECUTION_MODE?: string;
+  /** QAgentSessionAccount the agent pays through in userop mode (allowed as an agent on the vault). */
+  SMART_ACCOUNT?: string;
+  BUNDLER_URL?: string;
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -100,7 +106,13 @@ function signer(env: Env): Signer {
       vault: getAddress(env.VAULT_ADDRESS),
       maxGas: 400_000n,
       maxGasPrice: 20_000_000_000n,
-    });
+    }, env.SMART_ACCOUNT ? {
+      chainId: Number(env.CHAIN_ID),
+      vault: getAddress(env.VAULT_ADDRESS),
+      account: getAddress(env.SMART_ACCOUNT),
+      maxGas: 1_500_000n,
+      maxGasPrice: 20_000_000_000n,
+    } : undefined);
   }
   throw new Error("no signer configured: add the SIGNER service binding (or SIGNER_URL) and SIGNER_TOKEN");
 }
@@ -114,9 +126,20 @@ export function runTick(env: Env, source: string) {
       vault: getAddress(env.VAULT_ADDRESS),
       chainId: Number(env.CHAIN_ID),
       now,
+      userOp: execution(env).mode === "userop" ? { account: getAddress(env.SMART_ACCOUNT!), bundlerUrl: execution(env).bundler } : undefined,
     },
     source,
   );
+}
+
+/** How agent payments reach the vault. userop needs SMART_ACCOUNT; anything else means direct. */
+function execution(env: Env) {
+  const wantUserOp = env.EXECUTION_MODE?.trim() === "userop" && Boolean(env.SMART_ACCOUNT && isAddress(env.SMART_ACCOUNT));
+  return {
+    mode: wantUserOp ? ("userop" as const) : ("direct" as const),
+    smartAccount: env.SMART_ACCOUNT ?? null,
+    bundler: env.BUNDLER_URL?.trim() || DEFAULT_BUNDLER_URL,
+  };
 }
 
 async function vaultState(env: Env) {
@@ -457,6 +480,15 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         txUrl: `${explorer}/tx/${r.tx_hash}`,
       })),
       log: logRows.results,
+      execution: execution(env),
+      // Attacks sent to the live vault as real transactions, each mined and reverted (agent/scripts/onchain-proofs.ts).
+      redTeam: {
+        ranAt: ONCHAIN_PROOFS.ranAt,
+        vault: ONCHAIN_PROOFS.vault,
+        attempts: ONCHAIN_PROOFS.attempts.map((a) => ({ ...a, txUrl: `${explorer}/tx/${a.tx_hash}` })),
+        successes: ONCHAIN_PROOFS.successes.map((a) => ({ ...a, txUrl: `${explorer}/tx/${a.tx_hash}` })),
+        load: ONCHAIN_PROOFS.load,
+      },
     });
   }
 

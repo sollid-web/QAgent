@@ -15,7 +15,12 @@ function* artifacts(dir) {
   }
 }
 
-// Walk real instructions, skipping PUSH data and the trailing CBOR metadata.
+// STOP, JUMP, RETURN, REVERT, INVALID, SELFDESTRUCT: execution never falls through to the next byte.
+const TERMINATES = new Set([0x00, 0x56, 0xf3, 0xfd, 0xfe, 0xff]);
+
+// Walk real instructions, skipping PUSH data and the trailing CBOR metadata. After a terminating
+// opcode, code is reachable only at a JUMPDEST (0x5b), so bytes before the next one are data the
+// contract CODECOPYs (P-256 constants, the base64url alphabet for WebAuthn…), never executed.
 function findBad(hex) {
   const code = Buffer.from(hex.replace(/^0x/, ""), "hex");
   if (code.length === 0) return [];
@@ -26,6 +31,9 @@ function findBad(hex) {
     const op = code[i];
     if (CANCUN_ONLY[op]) bad.push(`${CANCUN_ONLY[op]} at byte ${i}`);
     if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+    else if (TERMINATES.has(op)) {
+      while (i + 1 < end && code[i + 1] !== 0x5b) i++;
+    }
   }
   return bad;
 }

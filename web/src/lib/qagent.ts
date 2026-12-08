@@ -211,11 +211,14 @@ export interface AgentStatus {
   ticks: { ts: number; source: string; ms: number; outcome: string }[];
 }
 
-export function useAgent<T>(path: string, refetchInterval = 10_000) {
+/** `initial` (read on the server) shows straight away; the live fetch replaces it as soon as it lands. */
+export function useAgent<T>(path: string, refetchInterval = 10_000, initial?: { data: T | null; at: number }) {
   return useQuery({
     queryKey: ["agent", path],
     enabled: Boolean(agentUrl),
     refetchInterval,
+    initialData: initial?.data ?? undefined,
+    initialDataUpdatedAt: initial?.at,
     queryFn: async (): Promise<T> => {
       const res = await fetch(`${agentUrl}${path}`);
       if (!res.ok) throw new Error(`agent HTTP ${res.status}`);

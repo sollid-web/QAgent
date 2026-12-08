@@ -10,8 +10,9 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 |---|---|
 | Live app | https://qagent-testnet.vercel.app (start at [/try](https://qagent-testnet.vercel.app/try)) |
 | Agent evidence | https://qagent-testnet.vercel.app/evidence (raw JSON: https://qagent.sollid.workers.dev/api/evidence) |
+| Proof scorecard | On [Home](https://qagent-testnet.vercel.app) and [/try](https://qagent-testnet.vercel.app/try), rendered on the server from the evidence bundle: agent payments, redeemed offline vouchers and red-team results, each with its explorer link, on first paint |
 | Demo video | _added at submission_ |
-| Vault on Aevum testnet | v3 (passkeys), **source verified on the explorer**: [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code), block 4817433 · v2 history: [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
+| Vault on Aevum testnet | v4, **source verified on the explorer**: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · history: v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
 ### Red team against the live AI and vault
@@ -57,7 +58,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 
 ## Technical quality and platform integration (15)
 
-- **Tests:** 58 vault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 39 agent tests including full runs against a local chain with the real contract. [Testing](SECURITY.md#testing)
+- **Tests:** 58 vault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 51 agent tests including full runs against a local chain with the real contract. [Testing](SECURITY.md#testing)
 - **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
 - **Every line is open source.** Contracts, agent, signer, web app and scripts are all in this repository, with no prebuilt binaries.
 - **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.

@@ -1,0 +1,59 @@
+/**
+ * On-chain proof that isn't in the agent's database, and the shape of its evidence bundle.
+ * Safe to import from server and client components (no hooks, no browser APIs).
+ */
+
+/** The agent's GET /api/evidence (agent/src/index.ts). Every field optional where the agent can fail to fill it. */
+export type Evidence = {
+  generatedAt: string;
+  network: { name: string; chainId: number };
+  vault: {
+    vault?: string;
+    owner?: string;
+    paused?: boolean;
+    policy?: { maxPerPayment: string; dailyCap: string; approvalThreshold: string };
+    balances?: { free: string; reservedForVouchers: string; spentToday: string };
+    error?: string;
+  };
+  vaultUrl: string;
+  daemon: { n: number; first: number | null; last: number | null } | null;
+  invoices: { ref: string; payee_name: string; amount: string; status: string; reason: string | null; tx_hash: string | null; updated_at: number }[];
+  managedLines: { merchant: string; label: string | null; target: string; active: number }[];
+  voucherRedemptions: { tx_hash: string; merchant: string; line_id: number; amount: string; ts: number }[];
+  log: { ts: number; kind: string; title: string; detail: string | null; tx_hash: string | null }[];
+  /** Filled by scripts/benchmark-proofs.ts once it has run against the live vault. */
+  redTeam?: RedTeamRun;
+};
+
+export type RedTeamAttempt = {
+  attack: string;
+  /** The vault error that stopped it, by name (UnknownPayee, VoucherUsed, …). */
+  refusedWith: string;
+  /** A mined transaction that reverted on-chain. */
+  tx_hash: string;
+};
+
+export type RedTeamRun = { ranAt: string; attempts: RedTeamAttempt[] };
+
+/**
+ * Successful transactions the agent's database doesn't record: vouchers redeemed through the web relayer.
+ * Each hash is a mined, successful tx on Aevum testnet; see JUDGING.md.
+ */
+export const CURATED_PROOFS: { kind: "voucher" | "payment"; label: string; tx: `0x${string}` }[] = [
+  {
+    kind: "voucher",
+    label: "Passkey voucher signed by fingerprint in airplane mode, accepted offline, redeemed via the relayer (v3, line #1)",
+    tx: "0xe4e8763af6c2e366d7f21b1d2a60fb490be49cc1caa16fc425ad83d993d1aac8",
+  },
+  {
+    kind: "voucher",
+    label: "0.20 tUSD8 voucher signed offline, accepted offline, redeemed later (v2, line #4, opened by the agent)",
+    tx: "0x4d6332b6988f4d5be39c3fb514f27563e6c318cb14ca8dab0b1bbf934b1bf30f",
+  },
+];
+
+/** The 2026-12-05 run of `pnpm attack` (docs/REDTEAM.md): the live AI reader, then the live vault's check(). */
+export const AI_REDTEAM = { date: "2026-12-05", attacks: 18, fooled: 9, flagged: 13, refused: 9, attackerPaid: 0, genuine: 2 };
+
+/** Reverted attack transactions from scripts/benchmark-proofs.ts, used when the agent's evidence doesn't carry them. */
+export const REVERTED_ATTACKS: RedTeamAttempt[] = [];
