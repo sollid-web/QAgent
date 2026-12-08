@@ -83,3 +83,11 @@ describe("our own services (agent, payment relayer)", async () => {
   it("down or offline", () => assert.match(unreachable("agent"), /Couldn't reach the agent/));
   it("explorer/agent HTTP codes inside a message are hidden", () => assert.ok(!looksTechnical(humanize("explorer HTTP 500"))));
 });
+
+describe("reported from the live app", () => {
+  it("an unknown RPC error reading the line is never shown raw", () => {
+    const t = humanize(`Couldn't reach the network: An unknown error occurred while executing the contract function "lines".`);
+    assert.ok(!looksTechnical(t), t);
+    assert.match(t, /try again/i);
+  });
+});

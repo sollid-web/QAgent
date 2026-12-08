@@ -353,9 +353,11 @@ async function merchantRecovery(browser: Browser) {
   await page.waitForTimeout(3000);
 
   // The relayer is busy: every voucher comes back "already being redeemed".
-  await page.route("**/api/redeem", (route) =>
-    route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ results: [{ status: "refused", reason: "This voucher is already being redeemed." }, { status: "refused", reason: "This voucher is already being redeemed." }] }) }),
-  );
+  let busyCalls = 0;
+  await page.route("**/api/redeem", (route) => {
+    busyCalls++;
+    return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ results: [{ status: "refused", reason: "This voucher is already being redeemed." }, { status: "refused", reason: "This voucher is already being redeemed." }] }) });
+  });
   await ctx.setOffline(true);
   for (const v of [ok1, bad]) {
     if (!(await page.locator("textarea").isVisible())) await page.locator("summary", { hasText: "Paste it" }).click();
@@ -371,12 +373,14 @@ async function merchantRecovery(browser: Browser) {
   check("busy relayer: vouchers stay queued, not rejected", /to redeem/.test(text) && !/rejected/i.test(text));
   check("busy relayer: the reason is shown", /already being redeemed/i.test(text));
 
-  // Reload mid-flow: the queue is still there.
-  await page.unroute("**/api/redeem");
+  // Reload mid-flow (relayer still busy): the queue is still there, and the phone tries again without a tap.
+  const before = busyCalls;
   await page.reload();
   await page.waitForTimeout(3000);
   text = await page.locator("main").innerText();
   check("queue survives a reload", (text.match(/to redeem/g) ?? []).length >= 2 || /Redeem 2/.test(text));
+  check("after a failed try, it retries by itself", busyCalls > before, `${busyCalls - before} retries`);
+  await page.unroute("**/api/redeem");
 
   // A real mixed batch on-chain: ok1 is valid, "bad" has a broken signature (same voucherId), so the
   // vault settles one and skips the other with SettlementRejected. Hand the merchant that transaction.

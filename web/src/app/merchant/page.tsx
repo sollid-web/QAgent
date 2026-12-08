@@ -1,7 +1,7 @@
 "use client";
 
 import { ErrorNote } from "@/components/ErrorNote";
-import { humanize, looksTechnical } from "@/lib/errors";
+import { explain, humanize, looksTechnical } from "@/lib/errors";
 import {
   checkVoucherOffline,
   currentStatus,
@@ -71,6 +71,7 @@ export default function MerchantPage() {
   const [badCode, setBadCode] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncDown, setSyncDown] = useState(false); // the read failed (network), as opposed to "no line for this address"
   const [redeeming, setRedeeming] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
@@ -102,6 +103,7 @@ export default function MerchantPage() {
     if (!client || !vault || !isAddress(me)) return;
     setSyncing(true);
     setSyncError(null);
+    setSyncDown(false);
     try {
       const merchant = getAddress(me);
       const [issuer, expiresAt, limit, redeemed, id] = (await client.readContract({
@@ -158,7 +160,13 @@ export default function MerchantPage() {
       );
       saveAccepted(next);
     } catch (e) {
-      setSyncError(`Couldn't reach the network: ${(e as Error).message.split("\n")[0]}`);
+      const why = explain(e);
+      setSyncDown(true);
+      setSyncError(
+        /Couldn't reach|slow to answer|busy|offline/.test(why)
+          ? `${why} Vouchers you've accepted are safe on this phone.`
+          : `Couldn't read your line from ${net.label} just now. Check your connection, then tap Refresh line. Vouchers you've accepted are safe on this phone.`,
+      );
     } finally {
       setSyncing(false);
     }
@@ -277,7 +285,7 @@ export default function MerchantPage() {
         const why =
           e instanceof RelayDown
             ? e.message
-            : "Couldn't reach the payment service. Your vouchers are safe and stay queued; they redeem when the connection is back.";
+            : "Couldn't reach the payment service. Your vouchers are safe and stay queued; this phone tries again by itself every 30 seconds, or tap Redeem.";
         for (const a of chunk) update(a.voucher.voucherId, { error: why });
       }
     }
@@ -292,11 +300,19 @@ export default function MerchantPage() {
       autoTried.current = false;
       return;
     }
-    if (autoTried.current || redeeming || !accepted.some((a) => currentStatus(a, nowSec()) === "queued" && !a.error)) return;
+    if (autoTried.current || redeeming || !accepted.some((a) => currentStatus(a, nowSec()) === "queued")) return;
     autoTried.current = true;
     redeemAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [online, accepted]);
+
+  // Still waiting after a failed try (relayer or network hiccup): keep retrying quietly while online.
+  useEffect(() => {
+    if (!online || redeeming || !accepted.some((a) => currentStatus(a, nowSec()) === "queued")) return;
+    const t = setTimeout(() => void redeemAll(), 30_000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, redeeming, accepted]);
   const [showCode, setShowCode] = useState(false);
 
   const now = Math.floor(Date.now() / 1000);
@@ -322,7 +338,7 @@ export default function MerchantPage() {
           {syncing ? "Saving…" : !online ? "Go online to save the line" : line ? "Refresh line" : "Save line to this phone"}
         </button>
         <ErrorNote error={syncError} />
-        {syncError && demo.merchant && me.toLowerCase() !== demo.merchant.toLowerCase() && net.key === "aevum" && (
+        {syncError && !syncDown && demo.merchant && me.toLowerCase() !== demo.merchant.toLowerCase() && net.key === "aevum" && (
           <button type="button" className="btn ghost small" onClick={() => setMe(demo.merchant!)}>
             Try with the demo merchant (Fuel station, Ikeja)
           </button>
