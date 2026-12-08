@@ -270,7 +270,14 @@ export default function MerchantPage() {
           else update(id, { status: "rejected", error: r.reason });
         });
         if (body.hash && client) {
-          const rc = await client.waitForTransactionReceipt({ hash: body.hash });
+          // Sent: if the network is slow to confirm, don't call it a failure; Refresh line picks the outcome up later.
+          const rc = await client.waitForTransactionReceipt({ hash: body.hash, timeout: 90_000 }).catch(() => null);
+          if (!rc) {
+            for (const a of chunk)
+              if (list.find((x) => x.voucher.voucherId === a.voucher.voucherId)?.status === "relayed")
+                update(a.voucher.voucherId, { error: "Sent to the network; still waiting for it to confirm. Nothing to do: tap Refresh line in a minute." });
+            continue;
+          }
           let paid = 0n;
           for (const a of chunk) {
             if (list.find((x) => x.voucher.voucherId === a.voucher.voucherId)?.status !== "relayed") continue;
@@ -282,6 +289,7 @@ export default function MerchantPage() {
         }
       } catch (e) {
         // The request itself failed (offline, relayer down): everything stays queued for next time.
+        console.error("redeem failed", e);
         const why =
           e instanceof RelayDown
             ? e.message
