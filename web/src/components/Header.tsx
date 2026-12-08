@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { GitHubIcon } from "./Icons";
 import { WalletButton } from "./WalletButton";
 import { NetworkTrouble } from "./NetworkTrouble";
+import { OutdatedVault } from "./OutdatedVault";
 import { useNetwork } from "@/lib/network";
 
 const links = [
@@ -151,6 +152,7 @@ export function Header() {
         </div>
       )}
       {!wrongNetwork && <NetworkTrouble />}
+      {!wrongNetwork && <OutdatedVault />}
       {wrongNetwork && (
         <div className="banner switch-banner" role="alert">
           <div className="shell">

@@ -44,6 +44,8 @@ export interface CachedLine {
   redeemed: bigint;
   expiresAt: number;
   fetchedAt: number;
+  /** The owner reported the rider's phone lost (QAgentVault.issuerRevoked). Vouchers still pay out. */
+  riderLost?: boolean;
 }
 
 /**

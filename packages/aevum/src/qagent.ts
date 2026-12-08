@@ -20,6 +20,7 @@ export const qagentVaultAbi = parseAbi([
   "function payees(address) view returns (bytes32 nameHash, uint128 dailyCap, bool active)",
   "function refUsed(bytes32) view returns (bool)",
   "function spentOnDay(uint256) view returns (uint256)",
+  "function paidToPayeeOnDay(address, uint256) view returns (uint256)",
   "function free() view returns (uint256)",
   "function reserved() view returns (uint256)",
   "function requestCount() view returns (uint256)",

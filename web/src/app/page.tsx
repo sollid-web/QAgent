@@ -10,6 +10,7 @@ import { useReadContracts } from "wagmi";
 import { agentUrl } from "@/lib/env";
 import { short } from "@/lib/order";
 import { ErrorNote } from "@/components/ErrorNote";
+import { OwnerAlerts } from "@/components/OwnerAlerts";
 import {
   ago,
   fmt,
@@ -207,9 +208,10 @@ function Approvals({ count, isOwner }: { count: bigint | undefined; isOwner: boo
     );
 
   return (
-    <div className="card">
+    <div className="card" id="approvals">
       <h2>Waiting for your approval</h2>
       <p className="sub">Agent payments above the approval threshold. Nothing moves until you approve, and each lapses after 7 days.</p>
+      <OwnerAlerts isOwner={isOwner} />
       {pending.length === 0 ? (
         <p className="faint">Nothing waiting.</p>
       ) : (

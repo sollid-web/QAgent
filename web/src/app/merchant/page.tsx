@@ -128,6 +128,9 @@ export default function MerchantPage() {
       const [px, py] = (await client
         .readContract({ address: vault, abi: qagentVaultAbi, functionName: "passkeys", args: [issuer] })
         .catch(() => ["0x0", "0x0"])) as readonly [Hex, Hex];
+      const riderLost = await client
+        .readContract({ address: vault, abi: qagentVaultAbi, functionName: "issuerRevoked", args: [issuer] })
+        .catch(() => false);
       const l: CachedLine = {
         chainId,
         vault,
@@ -139,6 +142,7 @@ export default function MerchantPage() {
         redeemed,
         expiresAt: Number(expiresAt),
         fetchedAt: Math.floor(Date.now() / 1000),
+        ...(riderLost ? { riderLost: true } : {}),
       };
       setLine(l);
       store.set(lineKey(chainId, vault), l);
@@ -425,7 +429,14 @@ export default function MerchantPage() {
                       {line.passkey ? " · rider signs with a fingerprint" : ""}
                     </span>
                   </div>
-                ) : (
+                ) : null}
+                {line?.riderLost ? (
+                  <p className="notice warn" role="status">
+                    The business reported this line&apos;s rider phone lost. Vouchers on it still pay you, but make sure it&apos;s really the rider
+                    before you accept one, and tell the business if someone else shows up with it.
+                  </p>
+                ) : null}
+                {!line && (
                   <>
                     <p className="step-label">Step 2</p>
                     <h2>Scan a voucher</h2>

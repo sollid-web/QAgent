@@ -22,6 +22,7 @@ import {
 import { APPROVAL_TTL_SECONDS, payeeNameHash, qagentVaultAbi, REQUEST_STATUS, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { log, setStatus, type Database, type InvoiceRow } from "./db";
 import { manageLines, type LineTickResult } from "./lines";
+import type { PushMessage } from "./push";
 import { payDigest, type Signer } from "./signer";
 
 export interface EngineDeps {
@@ -31,9 +32,15 @@ export interface EngineDeps {
   vault: Address;
   chainId: number;
   now: () => number;
-  /** Invoices handled per tick, so one tick stays well inside the Worker's time limit. */
+  /** Invoices sent per batch (back to back, receipts awaited together). */
   batch?: number;
+  /** Keep taking batches until this many ms have passed in the tick (default 20s). */
+  budgetMs?: number;
+  /** Phone notifications to the owner (push.ts). Optional: tests and local runs leave it out. */
+  notify?: (n: PushMessage) => Promise<unknown>;
 }
+
+export type { PushMessage };
 
 export interface TickResult {
   outcome: string;
@@ -42,6 +49,8 @@ export interface TickResult {
   queuedForApproval: number;
   blocked: number;
   failed: number;
+  /** Left queued because the batch had already used up a cap; retried next tick. */
+  deferred: number;
 }
 
 const LOCK_TTL = 50;
@@ -70,7 +79,7 @@ export async function tick(deps: EngineDeps, source = "cron"): Promise<TickResul
   const { db } = deps;
   const started = Date.now();
   const now = deps.now();
-  const result: TickResult = { outcome: "", paid: 0, queuedForApproval: 0, blocked: 0, failed: 0 };
+  const result: TickResult = { outcome: "", paid: 0, queuedForApproval: 0, blocked: 0, failed: 0, deferred: 0 };
 
   const lock = await takeLock(db, now);
   if (!lock) {
@@ -87,13 +96,19 @@ export async function tick(deps: EngineDeps, source = "cron"): Promise<TickResul
       return result;
     }
 
-    const due = await db
-      .prepare("SELECT * FROM invoices WHERE status = 'queued' AND due_at <= ? ORDER BY due_at, id LIMIT ?")
-      .bind(now, deps.batch ?? 5)
-      .all<InvoiceRow>();
-
-    for (const inv of due.results) {
-      await handleInvoice(deps, inv, result);
+    // Batches until nothing is due or the time budget is used, so a burst of invoices clears in
+    // one tick instead of one batch a minute.
+    const batch = deps.batch ?? 25;
+    const seen = new Set<number>();
+    while (Date.now() - started < (deps.budgetMs ?? 20_000)) {
+      const due = await db
+        .prepare("SELECT * FROM invoices WHERE status = 'queued' AND due_at <= ? ORDER BY due_at, id LIMIT ?")
+        .bind(deps.now(), batch + seen.size)
+        .all<InvoiceRow>();
+      const fresh = due.results.filter((i) => !seen.has(i.id)).slice(0, batch);
+      if (fresh.length === 0) break;
+      for (const i of fresh) seen.add(i.id);
+      await handleBatch(deps, fresh, result);
     }
     try {
       result.lines = await manageLines(deps);
@@ -104,6 +119,7 @@ export async function tick(deps: EngineDeps, source = "cron"): Promise<TickResul
     const l = result.lines;
     result.outcome =
       `paid ${result.paid}, awaiting approval ${result.queuedForApproval}, blocked ${result.blocked}, failed ${result.failed}` +
+      (result.deferred ? `, deferred ${result.deferred} (cap reached in this batch)` : "") +
       (l ? `; lines opened ${l.opened}, topped up ${l.toppedUp}, closed ${l.closed}, alerts ${l.alerts}` : "");
     return result;
   } catch (e) {
@@ -120,95 +136,191 @@ export async function tick(deps: EngineDeps, source = "cron"): Promise<TickResul
   }
 }
 
-async function handleInvoice(deps: EngineDeps, inv: InvoiceRow, result: TickResult) {
-  const { db, client, vault } = deps;
-  const now = deps.now();
-  const payee = inv.payee_address as Address;
-  const nameHash = payeeNameHash(inv.payee_name);
-  const ref = inv.ref_hash as Hex;
-  const amount = BigInt(inv.amount);
+/**
+ * Running totals for one batch. Payments in a batch are all sent before any of them lands, so the
+ * vault's check() can't see the earlier ones yet; these tallies keep the batch inside the same caps
+ * the vault enforces (daily cap, payee daily caps, free balance). Anything that would overrun stays
+ * queued, and next tick the vault's own check() decides.
+ */
+interface Tally {
+  day: bigint;
+  dailyCap: bigint;
+  spent: bigint;
+  free: bigint;
+  payees: Map<string, { cap: bigint; paid: bigint }>;
+}
 
-  // 1. Free dry run against the on-chain rules.
-  const [ok, needsApproval, reason] = await client.readContract({
-    address: vault,
-    abi: qagentVaultAbi,
-    functionName: "check",
-    args: [payee, nameHash, amount, ref],
-  });
-  if (!ok) {
-    result.blocked++;
-    await setStatus(db, now, inv.id, "blocked", { reason });
-    await log(db, now, "BLOCK", `Refused ${inv.ref}: ${reason}`, `${fmt(amount)} to ${inv.payee_name} (${payee})`, inv.id);
-    return;
-  }
-  await log(
-    db,
-    now,
-    "POLICY",
-    `Vault allows ${inv.ref}${needsApproval ? " (needs owner approval)" : ""}`,
-    `${fmt(amount)} to ${inv.payee_name} (${payee})`,
-    inv.id,
-  );
+async function readTally(deps: EngineDeps): Promise<Tally> {
+  const { client, vault } = deps;
+  const block = await client.getBlock();
+  const day = block.timestamp / 86400n;
+  const [policy, spent, free] = await Promise.all([
+    client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "policy" }),
+    client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "spentOnDay", args: [day] }),
+    client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "free" }),
+  ]);
+  return { day, dailyCap: (policy as readonly bigint[])[1], spent, free, payees: new Map() };
+}
 
-  // 2. Fingerprint the exact call that was approved.
-  const data = encodeFunctionData({ abi: qagentVaultAbi, functionName: "pay", args: [payee, nameHash, amount, ref] });
-  const digest = payDigest(deps.chainId, vault, data);
-  await setStatus(db, now, inv.id, "submitting", { digest });
-
-  try {
-    // 3. Signed by the separate signer, which re-checks the fingerprint.
-    const from = await deps.signer.address();
-    const [nonce, gasPrice, gas] = await Promise.all([
-      client.getTransactionCount({ address: from, blockTag: "pending" }),
-      client.getGasPrice(),
-      client.estimateGas({ account: from, to: vault, data }),
+/** Would this direct payment fit next to what's already been sent in this batch? Records it if so. */
+async function fits(deps: EngineDeps, t: Tally, payee: Address, amount: bigint): Promise<boolean> {
+  const key = payee.toLowerCase();
+  let p = t.payees.get(key);
+  if (!p) {
+    const [info, paid] = await Promise.all([
+      deps.client.readContract({ address: deps.vault, abi: qagentVaultAbi, functionName: "payees", args: [payee] }),
+      deps.client.readContract({ address: deps.vault, abi: qagentVaultAbi, functionName: "paidToPayeeOnDay", args: [payee, t.day] }),
     ]);
-    const signed = await deps.signer.sign({
-      tx: {
-        chainId: deps.chainId,
-        to: vault,
-        data,
-        nonce,
-        gas: ((gas * 12n) / 10n).toString(),
-        gasPrice: gasPrice.toString(),
-      },
-      digest,
-    });
-    await log(db, now, "SIGN", `Signed ${inv.ref}`, `signer ${from}, nonce ${nonce}`, inv.id);
-
-    // 4. Broadcast and record the outcome.
-    const hash = await client.sendRawTransaction({ serializedTransaction: signed });
-    await setStatus(db, now, inv.id, "submitting", { tx_hash: hash });
-    const receipt = await client.waitForTransactionReceipt({ hash, timeout: 45_000 });
-    if (receipt.status !== "success") {
-      result.failed++;
-      await setStatus(db, deps.now(), inv.id, "failed", { reason: "transaction reverted" });
-      await log(db, deps.now(), "ERROR", `${inv.ref} was refused on-chain`, "The vault rejected the transaction, so no money moved.", inv.id, hash);
-      return;
-    }
-    let requestId: number | null = null;
-    for (const l of receipt.logs) {
-      try {
-        const ev = decodeEventLog({ abi: qagentVaultAbi, data: l.data, topics: l.topics });
-        if (ev.eventName === "ApprovalRequested") requestId = Number(ev.args.id);
-      } catch {
-        /* a tUSD8 Transfer or another contract's event */
-      }
-    }
-    if (requestId !== null) {
-      result.queuedForApproval++;
-      await setStatus(db, deps.now(), inv.id, "awaiting_approval", { request_id: requestId, reason: "above approval threshold" });
-      await log(db, deps.now(), "APPROVAL", `${inv.ref} is waiting for the owner`, `request #${requestId}, ${fmt(amount)}`, inv.id, hash);
-    } else {
-      result.paid++;
-      await setStatus(db, deps.now(), inv.id, "paid", { reason: "" });
-      await log(db, deps.now(), "EXEC", `Paid ${inv.ref}`, `${fmt(amount)} to ${inv.payee_name}`, inv.id, hash);
-    }
-  } catch (e) {
-    // Leave it in `submitting`: reconcile() decides from chain state whether it went through.
-    console.error("send", inv.ref, e);
-    await log(db, deps.now(), "ERROR", `Couldn't send ${inv.ref} yet`, humanError(e), inv.id);
+    p = { cap: info[1], paid };
+    t.payees.set(key, p);
   }
+  if (t.spent + amount > t.dailyCap || amount > t.free || (p.cap !== 0n && p.paid + amount > p.cap)) return false;
+  t.spent += amount;
+  t.free -= amount;
+  p.paid += amount;
+  return true;
+}
+
+/**
+ * One batch: check, sign and broadcast every due invoice back to back with consecutive nonces,
+ * then wait for all the receipts together. Waiting for each payment to land before sending the
+ * next would make the agent's throughput one payment per block.
+ */
+async function handleBatch(deps: EngineDeps, due: InvoiceRow[], result: TickResult) {
+  const { db, client, vault } = deps;
+  const tally = await readTally(deps);
+  const from = await deps.signer.address();
+  const [firstNonce, gasPrice] = await Promise.all([client.getTransactionCount({ address: from, blockTag: "pending" }), client.getGasPrice()]);
+  let nonce = firstNonce;
+  const sent: { inv: InvoiceRow; hash: Hex; amount: bigint; payee: Address; nameHash: Hex; ref: Hex }[] = [];
+
+  for (const inv of due) {
+    const now = deps.now();
+    const payee = inv.payee_address as Address;
+    const nameHash = payeeNameHash(inv.payee_name);
+    const ref = inv.ref_hash as Hex;
+    const amount = BigInt(inv.amount);
+
+    // 1. Free dry run against the on-chain rules.
+    const [ok, needsApproval, reason] = await client.readContract({
+      address: vault,
+      abi: qagentVaultAbi,
+      functionName: "check",
+      args: [payee, nameHash, amount, ref],
+    });
+    if (!ok) {
+      result.blocked++;
+      await setStatus(db, now, inv.id, "blocked", { reason });
+      await log(db, now, "BLOCK", `Refused ${inv.ref}: ${reason}`, `${fmt(amount)} to ${inv.payee_name} (${payee})`, inv.id);
+      await notifyBlocked(deps, inv, reason);
+      continue;
+    }
+    if (!needsApproval && !(await fits(deps, tally, payee, amount))) {
+      result.deferred++;
+      continue; // stays queued; next tick the vault's check() sees the payments above and decides
+    }
+    await log(
+      db,
+      now,
+      "POLICY",
+      `Vault allows ${inv.ref}${needsApproval ? " (needs owner approval)" : ""}`,
+      `${fmt(amount)} to ${inv.payee_name} (${payee})`,
+      inv.id,
+    );
+
+    // 2. Fingerprint the exact call that was approved.
+    const data = encodeFunctionData({ abi: qagentVaultAbi, functionName: "pay", args: [payee, nameHash, amount, ref] });
+    const digest = payDigest(deps.chainId, vault, data);
+    await setStatus(db, now, inv.id, "submitting", { digest });
+
+    try {
+      // 3. Signed by the separate signer, which re-checks the fingerprint.
+      const gas = await client.estimateGas({ account: from, to: vault, data });
+      const signed = await deps.signer.sign({
+        tx: { chainId: deps.chainId, to: vault, data, nonce, gas: ((gas * 12n) / 10n).toString(), gasPrice: gasPrice.toString() },
+        digest,
+      });
+      await log(db, now, "SIGN", `Signed ${inv.ref}`, `signer ${from}, nonce ${nonce}`, inv.id);
+      // 4. Broadcast; the receipt is awaited below with the rest of the batch.
+      const hash = await client.sendRawTransaction({ serializedTransaction: signed });
+      nonce++;
+      await setStatus(db, now, inv.id, "submitting", { tx_hash: hash });
+      sent.push({ inv, hash, amount, payee, nameHash, ref });
+    } catch (e) {
+      // Leave it in `submitting`: reconcile() decides from chain state whether it went through.
+      // Stop the batch here: the next payments' nonces would leave a gap.
+      console.error("send", inv.ref, e);
+      await log(db, deps.now(), "ERROR", `Couldn't send ${inv.ref} yet`, humanError(e), inv.id);
+      break;
+    }
+  }
+
+  // 5. Record each outcome as it lands.
+  await Promise.all(
+    sent.map(async ({ inv, hash, amount, payee, nameHash, ref }) => {
+      const receipt = await client.waitForTransactionReceipt({ hash, timeout: 60_000 }).catch(() => null);
+      if (!receipt) return; // still pending: reconcile() picks it up from chain state
+      if (receipt.status !== "success") {
+        // Usually something changed between the dry run and the block. Ask the vault why.
+        const [ok, , reason] = await client
+          .readContract({ address: vault, abi: qagentVaultAbi, functionName: "check", args: [payee, nameHash, amount, ref] })
+          .catch(() => [true, false, ""] as const);
+        if (!ok) {
+          result.blocked++;
+          await setStatus(db, deps.now(), inv.id, "blocked", { reason });
+          await log(db, deps.now(), "BLOCK", `Refused ${inv.ref}: ${reason}`, "The vault refused it when it landed, so no money moved.", inv.id, hash);
+        } else {
+          result.failed++;
+          await setStatus(db, deps.now(), inv.id, "failed", { reason: "transaction reverted" });
+          await log(db, deps.now(), "ERROR", `${inv.ref} was refused on-chain`, "The vault rejected the transaction, so no money moved.", inv.id, hash);
+        }
+        return;
+      }
+      let requestId: number | null = null;
+      for (const l of receipt.logs) {
+        try {
+          const ev = decodeEventLog({ abi: qagentVaultAbi, data: l.data, topics: l.topics });
+          if (ev.eventName === "ApprovalRequested") requestId = Number(ev.args.id);
+        } catch {
+          /* a tUSD8 Transfer or another contract's event */
+        }
+      }
+      if (requestId !== null) {
+        result.queuedForApproval++;
+        await setStatus(db, deps.now(), inv.id, "awaiting_approval", { request_id: requestId, reason: "above approval threshold" });
+        await log(db, deps.now(), "APPROVAL", `${inv.ref} is waiting for the owner`, `request #${requestId}, ${fmt(amount)}`, inv.id, hash);
+        await notify(deps, {
+          title: "Approval needed",
+          body: `${inv.ref}: ${fmt(amount)} to ${inv.payee_name} is waiting for you.`,
+          url: "/#approvals",
+          tag: `approval-${requestId}`,
+        });
+      } else {
+        result.paid++;
+        await setStatus(db, deps.now(), inv.id, "paid", { reason: "" });
+        await log(db, deps.now(), "EXEC", `Paid ${inv.ref}`, `${fmt(amount)} to ${inv.payee_name}`, inv.id, hash);
+      }
+    }),
+  );
+}
+
+/** Blocks that look like fraud (not just a cap) are worth a phone notification. */
+async function notifyBlocked(deps: EngineDeps, inv: InvoiceRow, reason: string) {
+  if (!/name mismatch|unknown payee/.test(reason)) return;
+  await notify(deps, {
+    title: "Payment blocked",
+    body:
+      reason === "payee name mismatch"
+        ? `${inv.ref}: the wallet doesn't belong to ${inv.payee_name}. Nothing was paid. Check with the supplier by phone.`
+        : `${inv.ref}: ${inv.payee_name} isn't a registered payee. Nothing was paid.`,
+    url: "/activity",
+    tag: `blocked-${inv.id}`,
+  });
+}
+
+async function notify(deps: EngineDeps, n: PushMessage) {
+  if (!deps.notify) return;
+  await deps.notify(n).catch((e) => console.error("notify", e));
 }
 
 /** Follow up on payments that are waiting for the owner, or that a previous tick left mid-flight. */

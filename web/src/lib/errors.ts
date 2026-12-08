@@ -70,6 +70,7 @@ function infra(all: string): string | null {
   if (/connector not connected|no account|connect a wallet/i.test(all)) return "No wallet is connected. Tap Connect at the top, then try again.";
   if (/took too long|timed? ?out|timeout/i.test(all)) return "The Aevum network was slow to answer. Check your connection, then try again.";
   if (/http request failed|fetch failed|failed to fetch|network ?error|load failed|econnrefused|enotfound/i.test(all)) return "Couldn't reach the Aevum network. Check your internet connection, then try again.";
+  if (/reverted for an unknown reason|returned no data \("0x"\)/i.test(all)) return "The vault refused this without giving a reason. That usually means the vault is an older version than this app: tell the business owner. Nothing was sent.";
   if (/unknown error occurred|internal json-rpc error|-32603|header not found|missing trie node/i.test(all)) return "The Aevum network had a hiccup answering. Wait a few seconds, then try again.";
   if (/429|rate limit|too many requests/i.test(all)) return "The network is busy right now. Wait a few seconds, then try again.";
   return null;
@@ -107,7 +108,7 @@ export function explain(error: unknown): string {
   return humanize(infra(fullMessage(error)) ?? error.message.split("\n")[0]);
 }
 
-const TECHNICAL = /D1_ERROR|SQLITE|URL:|Request body|Raw Call|execution reverted|reverted with|Contract Call|TypeError|ReferenceError|\[object|undefined|NaN|stack|0x[0-9a-fA-F]{8}(?![0-9a-fA-F])|\bHTTP \d{3}\b|Unexpected token|contract function|unknown error occurred/;
+const TECHNICAL = /D1_ERROR|SQLITE|URL:|Request body|Raw Call|execution reverted|reverted with|Contract Call|TypeError|ReferenceError|\[object|undefined|NaN|stack|0x[0-9a-fA-F]{8}(?![0-9a-fA-F])|\bHTTP \d{3}\b|Unexpected token|contract function|unknown error occurred|unknown reason/;
 
 /**
  * Last line of defence for any message about to be shown: known technical text becomes words, and

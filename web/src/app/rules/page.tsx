@@ -10,6 +10,7 @@ import { PlainRules } from "@/components/PlainRules";
 import { agentUrl } from "@/lib/env";
 import { fmt, toUnits, useAgent, useIsOwner, useVault, useVaultAction, useVaultEvents } from "@/lib/qagent";
 import { ErrorNote } from "@/components/ErrorNote";
+import { RiderPhones } from "@/components/RiderPhones";
 
 export default function RulesPage() {
   const v = useVault();
@@ -50,6 +51,7 @@ export default function RulesPage() {
             </div>
           </div>
           <Lines isOwner={isOwner} free={v.free} />
+          <RiderPhones isOwner={isOwner} />
           <AgentLines isOwner={isOwner} />
           <ManagedLines />
         </>
@@ -552,8 +554,8 @@ function AgentLines({ isOwner }: { isOwner: boolean }) {
                   <strong>Revoke {short(addr)} for good?</strong>
                   <span>
                     For a lost or compromised phone. This can&apos;t be undone: the key can never be approved again, and neither you nor the agent can
-                    open or top up a line for it. Its open line (if any) still pays out vouchers merchants already accepted, until it ends; close it
-                    on the Lines card to stop that.
+                    open or top up a line for it. What's already on its open lines stays spendable until they end (merchants accept vouchers in good
+                    faith); Riders&apos; phones shows how much and until when.
                   </span>
                   <div className="row" style={{ gap: 10 }}>
                     <button

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createPublicClient, createWalletClient, formatEther, formatUnits, getAddress, http, type Address, type Hex } from "viem";
+import { zeroAddress } from "viem";
 import {
   aevumTestnet,
   decodeVoucher,
@@ -237,6 +238,20 @@ export async function POST(req: Request) {
   } catch (e) {
     release();
     if (relayerOutOfGas(e)) return fail("The payment service is out of gas, so it can't redeem right now. Your vouchers stay queued; tell the business owner, or redeem from your own wallet.", 503);
+    if (await outdatedVault(client, vault)) return fail(OUTDATED, 503);
     return fail(explain(e));
+  }
+}
+
+const OUTDATED =
+  "The vault on this network is an older version that can't settle this kind of voucher. Your vouchers are safe and stay queued; they redeem once the business owner upgrades the vault.";
+
+/** A vault deployed before batch settlement and voucher time windows (Dec 5) has no issuerRevoked(). */
+async function outdatedVault(client: { readContract: (a: never) => Promise<unknown> }, vault: Address): Promise<boolean> {
+  try {
+    await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "issuerRevoked", args: [zeroAddress] } as never);
+    return false;
+  } catch (e) {
+    return /revert|returned no data/i.test(String((e as Error).message));
   }
 }

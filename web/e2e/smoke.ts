@@ -23,11 +23,12 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { encodeVoucher, qagentVaultAbi, randomId, redeemBatchArgs, signVoucher } from "@aevum-kit/aevum";
 
 import { looksTechnical } from "../src/lib/errors";
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3100";
 const RPC = process.env.RPC ?? "http://127.0.0.1:8545";
@@ -528,6 +529,79 @@ async function errorAudit(browser: Browser) {
   }
 }
 
+/** The lost-phone switch: what's at risk, one tap to shut the key off, and merchants get warned. */
+async function riderPhones(browser: Browser) {
+  console.log("\n8. Riders' phones: the lost-phone switch");
+  const rider = privateKeyToAccount(generatePrivateKey());
+  const shop = privateKeyToAccount(generatePrivateKey()).address;
+  const block = await pub.getBlock();
+  const hash = await owner.writeContract({ address: VAULT, abi: qagentVaultAbi, functionName: "openLine", args: [shop, rider.address, 1_500_000n, block.timestamp + 2n * 86400n] });
+  await pub.waitForTransactionReceipt({ hash });
+
+  const { ctx, page, errors } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
+  await page.goto(`${BASE}/rules`);
+  await page.waitForTimeout(1500);
+  await connect(page);
+  const card = page.locator("#riders");
+  const row = card.locator("li", { hasText: short(rider.address) });
+  await row.waitFor({ timeout: 20_000 }).catch(() => {});
+  let text = (await row.innerText().catch(() => "")).replace(/\s+/g, " ");
+  check("each rider key shows what it could still spend", /1\.50? tUSD8 spendable on 1 line/.test(text), text.slice(0, 160));
+  await row.getByRole("button", { name: "This rider lost their phone" }).click();
+  text = (await row.innerText()).replace(/\s+/g, " ");
+  check("before shutting it off, says exactly what's still at risk and until when", /could still spend up to 1\.50? tUSD8/.test(text) && /until/.test(text), text.slice(0, 200));
+  await row.getByRole("button", { name: "Yes, shut this key off" }).click();
+  await page.waitForTimeout(4000);
+  const revoked = await pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "issuerRevoked", args: [rider.address] });
+  check("one tap revokes the key on-chain", revoked === true);
+  text = (await row.innerText().catch(() => "")).replace(/\s+/g, " ");
+  check("afterwards: reported lost, with what's still spendable", /Reported lost\. Still spendable: 1\.50? tUSD8 on 1 line/.test(text), text.slice(0, 200));
+  check("no new line can be opened for it", await pub
+    .simulateContract({ account: OWNER, address: VAULT, abi: qagentVaultAbi, functionName: "openLine", args: [privateKeyToAccount(generatePrivateKey()).address, rider.address, 1n, block.timestamp + 86400n] })
+    .then(() => false, () => true));
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await page.screenshot({ path: "e2e/out-riders.png", fullPage: true });
+  await ctx.close();
+
+  // The merchant on that line is warned the next time its phone is online.
+  const m = await newPage(browser);
+  await m.page.goto(`${BASE}/merchant`);
+  await m.page.waitForTimeout(1500);
+  await m.page.locator("input[placeholder='0x…']").first().fill(shop);
+  await m.page.getByRole("button", { name: /Save line|Refresh line/ }).click();
+  await m.page.waitForTimeout(3000);
+  check("the merchant's phone warns that the rider's phone was reported lost", /reported this line.s rider phone lost/.test(await m.page.locator("main").innerText()));
+  await m.ctx.close();
+}
+
+/** Approval alerts: owner-only, and a browser that can't do push gets told plainly. */
+async function ownerAlerts(browser: Browser) {
+  console.log("\n9. Owner alerts on the phone");
+  const key = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
+  for (const asOwner of [false, true]) {
+    const { ctx, page, errors } = await newPage(browser, asOwner ? { wallet: { chain: 31337, rejectFirstSwitch: false } } : {});
+    await ctx.grantPermissions(["notifications"], { origin: BASE });
+    await ctx.route("http://agent.invalid/api/push/key", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ publicKey: key }) }));
+    await page.goto(`${BASE}/`);
+    await page.waitForTimeout(1500);
+    if (asOwner) await connect(page);
+    await page.waitForTimeout(1500);
+    const btn = page.getByRole("button", { name: "Notify me on this phone when something needs me" });
+    const visible = await btn.isVisible().catch(() => false);
+    if (!asOwner) {
+      check("alerts: visitors see why they can't turn them on", visible && (await btn.isDisabled()) && (await page.getByText("Connect the owner wallet to turn alerts on.").isVisible()));
+    } else {
+      check("alerts: the owner can turn them on", visible && (await btn.isEnabled()));
+      // Headless Chromium has no push service, so subscribing fails: the error must still be plain.
+      await btn.click();
+      await page.waitForTimeout(4000);
+      await audit(page, "alerts: browser without push", { expect: /notifications|Home Screen|Android/i });
+    }
+    check(`alerts (${asOwner ? "owner" : "visitor"}): no page errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
+    await ctx.close();
+  }
+}
+
 /* ------------------------------------------------------------------ */
 
 const only = process.argv[2];
@@ -540,6 +614,8 @@ try {
   if (!only || only === "recovery") await merchantRecovery(browser);
   if (!only || only === "faucet") await faucetLink(browser);
   if (!only || only === "errors") await errorAudit(browser);
+  if (!only || only === "riders") await riderPhones(browser);
+  if (!only || only === "alerts") await ownerAlerts(browser);
 } catch (e) {
   failures++;
   console.error("\n✗ crashed:", (e as Error).message);

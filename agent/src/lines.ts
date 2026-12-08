@@ -31,6 +31,7 @@ import {
 import { getLogsChunked, qagentVaultAbi, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { log, type Database } from "./db";
 import { payDigest, type Signer } from "./signer";
+import type { PushMessage } from "./push";
 
 export interface LineDeps {
   db: Database;
@@ -39,6 +40,8 @@ export interface LineDeps {
   vault: Address;
   chainId: number;
   now: () => number;
+  /** Phone notifications to the owner (push.ts), when configured. */
+  notify?: (n: PushMessage) => Promise<unknown>;
 }
 
 export interface LineTarget {
@@ -159,6 +162,26 @@ export async function manageLines(deps: LineDeps): Promise<LineTickResult> {
       line = await readLine(deps, merchant);
     }
 
+    // 1b. The rider's phone was reported lost (key revoked): never open or top up for it again.
+    //     Close the line once it ends (releasing what's left), then stop looking after it.
+    if (await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "issuerRevoked", args: [issuer] })) {
+      const atRisk = line.limit > 0n && line.issuer.toLowerCase() === issuer.toLowerCase() ? line.limit - line.redeemed : 0n;
+      if (atRisk === 0n || line.limit === 0n) {
+        await db.prepare("UPDATE line_targets SET active = 0, updated_at = ? WHERE merchant = ?").bind(now, tg.merchant).run();
+        await log(db, now, "LINE", `Stopped looking after ${name}'s line`, `Rider key ${short(issuer)} was reported lost. Nothing left at risk on this line.`);
+      } else {
+        await noteOnce(
+          deps,
+          `lost:${merchant}:${line.id}`,
+          `Stopped refilling ${name}'s line: rider's phone reported lost`,
+          `Rider key ${short(issuer)} is revoked. ${t(atRisk)} is still on line #${line.id} until it ends ${new Date(Number(line.expiresAt) * 1000).toUTCString()}; the agent will close it then and the rest goes back to the vault.`,
+          "ALERT",
+        );
+      }
+      result.skipped++;
+      continue;
+    }
+
     const duration = BigInt(Math.min(tg.duration, Number(maxDuration)));
 
     // 2. No line: open one.
@@ -268,7 +291,15 @@ async function watchRedemptions(deps: LineDeps): Promise<number> {
         `${r.n} vouchers worth ${t(BigInt(r.total))} on line #${r.line_id} in the last hour (${Math.round(share * 100)}% of the line). If this wasn't expected, pause the agent and check the rider's phone.`,
         "ALERT",
       );
-      if (fresh) alerts++;
+      if (fresh) {
+        alerts++;
+        await deps.notify?.({
+          title: "Unusual voucher activity",
+          body: `${r.n} vouchers worth ${t(BigInt(r.total))} at ${short(r.merchant)} in the last hour. If you didn't expect this, pause the agent.`,
+          url: "/activity",
+          tag: `burst-${r.merchant}-${r.line_id}`,
+        }).catch((e) => console.error("notify", e));
+      }
     }
   }
   return alerts;
