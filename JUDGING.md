@@ -56,6 +56,7 @@ The genuine counterparts went through:
 
 | What happened | Transaction (status 1) |
 |---|---|
+| Agent sent invoice APR-1796825928 (1.20 tUSD8, above the 1.00 approval threshold): the vault held it as request #0 for the owner, no money moved | [`0xe8fd1ab1…`](https://explorer-test.qday.info/tx/0xe8fd1ab1a70d0bb08e62c35568a25e2a354f4ca5485164774975644f57a06cda) |
 | Agent paid invoice MNP-004: 0.10 tUSD8 to Mama Nkechi Provisions, payee name confirmed on-chain | [`0x2b90b18e…`](https://explorer-test.qday.info/tx/0x2b90b18e25c953a0489334e8728b02aa5eb3b8a131c858b8efbcf663276b67e6) |
 | Agent signed a 0.01 tUSD8 payment offline; a relayer settled it with payBySig | [`0x040764d1…`](https://explorer-test.qday.info/tx/0x040764d18c446247ce9cf6e98d02a7e22441a2a8d298a2cba176ad67594c2cab) |
 | The agent opened a 0.25 tUSD8 credit line for the proof merchant (money reserved on-chain) | [`0xc27129ff…`](https://explorer-test.qday.info/tx/0xc27129ff135b574575b302c9acf0d66f4e0241518afe6da4240711b4c7523d6c) |
