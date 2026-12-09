@@ -22,6 +22,8 @@ import { log, type Database, type InvoiceRow } from "./db";
 import { tick } from "./engine";
 import { ExtractError, extractInvoice, redFlags, validate } from "./extract";
 import { ensureSchema } from "./migrate";
+import { notifyOwner, sendPush, subscribe, vapid } from "./push";
+import { humanError } from "./humanize";
 import { localSigner, remoteSigner, type Signer } from "./signer";
 import { DEFAULT_BUNDLER_URL } from "./userop";
 
@@ -119,9 +121,10 @@ function signer(env: Env): Signer {
   throw new Error("no signer configured: add the SIGNER service binding (or SIGNER_URL) and SIGNER_TOKEN");
 }
 
-export function runTick(env: Env, source: string) {
+export function runTick(env: Env, source: string, opts: { batch?: number; budgetMs?: number } = {}) {
   return tick(
     {
+      ...opts,
       db: env.DB,
       client: client(env) as never,
       signer: signer(env),
@@ -129,6 +132,7 @@ export function runTick(env: Env, source: string) {
       chainId: Number(env.CHAIN_ID),
       now,
       userOp: execution(env).mode === "userop" ? { account: getAddress(env.SMART_ACCOUNT!), bundlerUrl: execution(env).bundler } : undefined,
+      notify: (n) => notifyOwner(env.DB, n),
     },
     source,
   );
@@ -495,6 +499,53 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     });
   }
 
+  // ---- phone alerts for the owner (push.ts) ----
+  if (path === "/api/push/key" && method === "GET") {
+    return json(env, { publicKey: (await vapid(env.DB)).publicKey });
+  }
+  if (path === "/api/push/subscribe" && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as Parameters<typeof subscribe>[4];
+    const r = await subscribe(env.DB, client(env) as never, getAddress(env.VAULT_ADDRESS), Number(env.CHAIN_ID), body, now());
+    if ("error" in r) return json(env, { error: r.error }, r.status);
+    await log(env.DB, now(), "CONFIG", "Owner turned on approval alerts for a phone", "");
+    return json(env, { ok: true }, 201);
+  }
+  if (path === "/api/push/status" && method === "POST") {
+    const { endpoint } = (await request.json().catch(() => ({}))) as { endpoint?: string };
+    const row = endpoint ? await env.DB.prepare("SELECT created_at FROM push_subs WHERE endpoint = ?").bind(endpoint).first() : null;
+    return json(env, { subscribed: Boolean(row) });
+  }
+  if (path === "/api/push/unsubscribe" && method === "POST") {
+    // Knowing the endpoint is what proves it's this phone: push endpoints are unguessable URLs.
+    const { endpoint } = (await request.json().catch(() => ({}))) as { endpoint?: string };
+    if (endpoint) await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(endpoint).run();
+    return json(env, { ok: true });
+  }
+  if (path === "/api/push/test" && method === "POST") {
+    const { endpoint } = (await request.json().catch(() => ({}))) as { endpoint?: string };
+    const row = endpoint
+      ? await env.DB.prepare("SELECT endpoint, p256dh, auth FROM push_subs WHERE endpoint = ?").bind(endpoint).first<{ endpoint: string; p256dh: string; auth: string }>()
+      : null;
+    if (!row) return json(env, { error: "Alerts aren't on for this phone. Turn them on first." }, 404);
+    const last = await env.DB.prepare("SELECT updated_at FROM config WHERE key = ?").bind(`pushtest:${endpoint}`).first<{ updated_at: number }>();
+    if (last && now() - last.updated_at < 20) return json(env, { error: "A test was just sent. Wait a few seconds, then try again." }, 429);
+    await env.DB.prepare("INSERT INTO config (key, value, updated_at) VALUES (?, '1', ?) ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at")
+      .bind(`pushtest:${endpoint}`, now())
+      .run();
+    const status = await sendPush(env.DB, { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, {
+      title: "QAgent alerts are on",
+      body: "You'll get a notification like this when a payment needs your approval.",
+      url: "/#approvals",
+      tag: "test",
+    });
+    if (status === 404 || status === 410) {
+      await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(row.endpoint).run();
+      return json(env, { error: "This phone's notification permission has gone. Turn alerts on again." }, 410);
+    }
+    if (status >= 300) return json(env, { error: "The phone's notification service didn't take the message. Try again in a minute." }, 502);
+    return json(env, { ok: true });
+  }
+
   if (path === "/api/invoices" && method === "POST") {
     if (!sameSecret(request.headers.get("authorization") ?? "", `Bearer ${env.ADMIN_TOKEN}`)) {
       return json(env, { error: "unauthorised" }, 401);
@@ -582,7 +633,10 @@ const TICK_NOW = "x-qagent-tick-now";
 export default {
   async fetch(request: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
     await ensureSchema(env.DB).catch(() => undefined);
-    const res = await handle(request, env).catch((e) => json(env, { error: (e as Error).message }, 500));
+    const res = await handle(request, env).catch((e) => {
+      console.error("request", request.url, e);
+      return json(env, { error: humanError(e) }, 500);
+    });
     if (res.headers.get(TICK_NOW) && ctx) {
       res.headers.delete(TICK_NOW);
       ctx.waitUntil(runTick(env, "invoice").catch(() => undefined)); // the tick's lock keeps this from overlapping cron

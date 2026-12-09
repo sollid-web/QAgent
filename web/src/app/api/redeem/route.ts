@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createPublicClient, createWalletClient, formatEther, formatUnits, getAddress, http, type Address, type Hex } from "viem";
+import { zeroAddress } from "viem";
 import {
   aevumTestnet,
   decodeVoucher,
@@ -73,8 +74,8 @@ export async function POST(req: Request) {
 
   const single = typeof body.code === "string";
   const codes: unknown[] = single ? [body.code] : Array.isArray(body.codes) ? body.codes : [];
-  if (codes.length === 0) return fail("Missing voucher code.");
-  if (codes.length > MAX_BATCH) return fail(`At most ${MAX_BATCH} vouchers at a time.`);
+  if (codes.length === 0) return fail("No voucher code was sent. Scan or paste the voucher again.");
+  if (codes.length > MAX_BATCH) return fail(`At most ${MAX_BATCH} vouchers at a time. The app sends them in groups; refresh and tap Redeem again.`);
 
   // 1. Decode, offline.
   const results: Result[] = [];
@@ -82,7 +83,7 @@ export async function POST(req: Request) {
   for (const code of codes) {
     const i = results.length;
     if (typeof code !== "string" || code.length > 2000) {
-      results.push({ voucherId: null, status: "refused", reason: "Missing voucher code." });
+      results.push({ voucherId: null, status: "refused", reason: "This voucher code is empty. Scan or paste it again." });
       continue;
     }
     try {
@@ -90,7 +91,7 @@ export async function POST(req: Request) {
       results.push({ voucherId: v.voucherId, merchant: v.merchant, amount: v.amount.toString(), status: "refused" });
       decoded.push({ v, i });
     } catch (e) {
-      results.push({ voucherId: null, status: "refused", reason: e instanceof VoucherFormatError ? e.message : "Unreadable voucher." });
+      results.push({ voucherId: null, status: "refused", reason: e instanceof VoucherFormatError ? e.message : "Couldn't read this voucher. Scan or paste it again." });
     }
   }
   const respond = (hash?: Hex) => {
@@ -108,7 +109,7 @@ export async function POST(req: Request) {
   // One network and one vault per request.
   const net: Network | undefined = networkByChainId(decoded[0].v.chainId);
   for (const { v, i } of decoded) {
-    if (!net?.vault || v.chainId !== net.chain.id || v.vault.toLowerCase() !== net.vault.toLowerCase()) refuse(i, "This voucher isn't for this app's vault.");
+    if (!net?.vault || v.chainId !== net.chain.id || v.vault.toLowerCase() !== net.vault.toLowerCase()) refuse(i, "This voucher was made for a different vault or network. Don't accept it; ask the rider to pay from this app.");
   }
   const account = net ? relayerAccount(net.chain.id) : undefined;
   if (!net?.vault || !account) {
@@ -121,10 +122,10 @@ export async function POST(req: Request) {
   const now = nowSeconds();
   let candidates = decoded.filter(({ i }) => results[i].reason === undefined);
   for (const { v, i } of candidates) {
-    if (v.amount <= 0n) refuse(i, "The amount is zero.");
+    if (v.amount <= 0n) refuse(i, "This voucher is for 0 tUSD8. Ask the rider for a new one with the right amount.");
     else if (now <= v.validAfter) refuse(i, "This voucher isn't valid yet. Try again later.");
     else if (now >= v.validBefore) refuse(i, "This voucher expired before it was redeemed. Ask the rider for a new one.");
-    else if (now >= v.validBefore - MIN_TIME_LEFT_SECONDS) refuse(i, "This voucher expires in under a minute, too soon to settle safely.");
+    else if (now >= v.validBefore - MIN_TIME_LEFT_SECONDS) refuse(i, "This voucher expires in under a minute, too soon to settle safely. Ask the rider for a new one.");
   }
 
   // 3. Against the live line.
@@ -148,7 +149,7 @@ export async function POST(req: Request) {
       candidates.map(({ v }) => client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "voucherUsed", args: [v.merchant, v.voucherId] })),
     );
   } catch (e) {
-    return fail(`Couldn't read the vault: ${explain(e)}`, 502);
+    return fail(`Couldn't check the vault just now: ${explain(e)} Your vouchers stay queued.`, 502);
   }
 
   const seen = new Set<string>();
@@ -165,20 +166,20 @@ export async function POST(req: Request) {
       continue;
     }
     if (seen.has(key)) {
-      refuse(i, "The same voucher is in this request twice.");
+      refuse(i, "The same voucher was scanned twice. The copy was skipped; nothing to do.");
       continue;
     }
     seen.add(key);
     if (line.limit === 0n) {
-      refuse(i, "This merchant has no open line.");
+      refuse(i, "This merchant has no open line. Ask the business owner to open one on Rules.");
       continue;
     }
     if (BigInt(v.lineId) !== line.id) {
-      refuse(i, "This voucher is for an older or newer credit line, so it can't be redeemed on this one.");
+      refuse(i, "This voucher is for an older or newer credit line, so it can't be redeemed on this one. Ask the rider to sign a new one.");
       continue;
     }
     if (BigInt(now) > line.expiresAt) {
-      refuse(i, "This line has ended, so vouchers on it can no longer be redeemed.");
+      refuse(i, "This line has ended, so vouchers on it can no longer be redeemed. Ask the business owner to open a new line.");
       continue;
     }
     let signedByRider = false;
@@ -191,7 +192,7 @@ export async function POST(req: Request) {
       }
     }
     if (!signedByRider) {
-      refuse(i, "This voucher wasn't signed by the rider for this line.");
+      refuse(i, "This voucher wasn't signed by the rider for this line. Don't accept it; ask the rider to pay from the phone the line was opened for.");
       continue;
     }
     const pending = pendingOnLine.get(m) ?? 0n;
@@ -200,7 +201,7 @@ export async function POST(req: Request) {
       continue;
     }
     if (!claimInFlight(key)) {
-      refuse(i, "This voucher is already being redeemed.");
+      refuse(i, "This voucher is already being redeemed. Nothing to do; it settles in a moment.");
       continue;
     }
     locks.push(key);
@@ -214,7 +215,7 @@ export async function POST(req: Request) {
   const release = () => releaseInFlight(locks);
   if (overDailyLimit()) {
     release();
-    return fail("The relayer reached its daily limit. Try tomorrow or redeem from your own wallet.", 503);
+    return fail("The payment service reached its daily limit. Your vouchers stay queued; try tomorrow or redeem from your own wallet.", 503);
   }
   const call =
     toSend.length === 1
@@ -236,7 +237,21 @@ export async function POST(req: Request) {
     return respond(hash);
   } catch (e) {
     release();
-    if (relayerOutOfGas(e)) return fail("The relayer is out of gas.", 503);
+    if (relayerOutOfGas(e)) return fail("The payment service is out of gas, so it can't redeem right now. Your vouchers stay queued; tell the business owner, or redeem from your own wallet.", 503);
+    if (await outdatedVault(client, vault)) return fail(OUTDATED, 503);
     return fail(explain(e));
+  }
+}
+
+const OUTDATED =
+  "The vault on this network is an older version that can't settle this kind of voucher. Your vouchers are safe and stay queued; they redeem once the business owner upgrades the vault.";
+
+/** A vault deployed before batch settlement and voucher time windows (Dec 5) has no issuerRevoked(). */
+async function outdatedVault(client: { readContract: (a: never) => Promise<unknown> }, vault: Address): Promise<boolean> {
+  try {
+    await client.readContract({ address: vault, abi: qagentVaultAbi, functionName: "issuerRevoked", args: [zeroAddress] } as never);
+    return false;
+  } catch (e) {
+    return /revert|returned no data/i.test(String((e as Error).message));
   }
 }

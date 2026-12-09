@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorNote } from "@/components/ErrorNote";
 import {
   checkVoucherOffline,
   encodeVoucher,
@@ -225,7 +226,7 @@ function TrickTheAgent() {
         Pick an invoice, or write your own in any words or language. The agent&apos;s own AI reads it (live, nothing is stored), then the page asks the vault on {net.label} whether it would
         pay. This is a live read of the real contract&apos;s rules (<code>check()</code>): nothing is sent and nothing is spent.
       </p>
-      {!vault && <p className="err">No vault configured on this network.</p>}
+      {!vault && <ErrorNote error="This app has no vault on this network. Switch to Aevum Testnet with the network picker at the top." />}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         {list.map((p) => (
           <button

@@ -11,3 +11,4 @@ export * from "./invoice";
 export * from "./passkey";
 export * from "./intent";
 export * from "./proofs";
+export * from "./alerts";

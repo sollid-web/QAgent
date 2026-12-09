@@ -7,6 +7,8 @@ import { networks, repoUrl } from "@/lib/env";
 import { useEffect, useState } from "react";
 import { GitHubIcon } from "./Icons";
 import { WalletButton } from "./WalletButton";
+import { NetworkTrouble } from "./NetworkTrouble";
+import { OutdatedVault } from "./OutdatedVault";
 import { useNetwork } from "@/lib/network";
 
 const links = [
@@ -82,8 +84,9 @@ function TabBar() {
 export function Header() {
   const pathname = usePathname();
   const { isConnected, chainId } = useAccount();
-  const { net, select, switchingTo, switchError } = useNetwork();
-  const wrongNetwork = isConnected && chainId !== net.chain.id && !switchingTo;
+  const { net, select, switchingTo, switchError, walletChainId } = useNetwork();
+  const actualChain = walletChainId ?? chainId;
+  const wrongNetwork = isConnected && actualChain !== net.chain.id && !switchingTo;
 
   return (
     <>
@@ -148,11 +151,13 @@ export function Header() {
           </div>
         </div>
       )}
+      {!wrongNetwork && <NetworkTrouble />}
+      {!wrongNetwork && <OutdatedVault />}
       {wrongNetwork && (
         <div className="banner switch-banner" role="alert">
           <div className="shell">
             <span>
-              Your wallet is on another network{chainId ? ` (chain ${chainId})` : ""}. This app runs on{" "}
+              Your wallet is on another network{actualChain ? ` (chain ${actualChain})` : ""}. This app runs on{" "}
               <strong>
                 {net.chain.name} ({net.chain.id})
               </strong>

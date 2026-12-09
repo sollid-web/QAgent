@@ -9,7 +9,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "smoke": "tsx e2e/smoke.ts"
+    "smoke": "tsx e2e/smoke.ts",
+    "test:errors": "tsx --test e2e/errors.test.ts"
   },
   "dependencies": {
     "@aevum-kit/aevum": "workspace:*",
@@ -28,6 +29,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "ox": "0.14.59",
     "playwright": "1.65.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3"

@@ -21,7 +21,8 @@ function RainbowKit({ children }: { children: ReactNode }) {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
-  const [queryClient] = useState(() => new QueryClient());
+  // One quick retry, then say what's wrong (the RPC transport already retries on its own).
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 1500 } } }));
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>

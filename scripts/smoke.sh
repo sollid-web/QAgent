@@ -49,7 +49,7 @@ echo "• building the web app for the local chain (a minute or two)"
 cd "$ROOT/web"
 export NEXT_PUBLIC_NETWORKS=local
 export NEXT_PUBLIC_VAULT_LOCAL=0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
-export NEXT_PUBLIC_AGENT_URL=
+export NEXT_PUBLIC_AGENT_URL=http://agent.invalid # nothing there: pages must explain that plainly; the errors section fakes its answers
 # anvil account 5: a throwaway relayer key that only exists on this local chain
 export RELAYER_PRIVATE_KEY=0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba
 npx next build > /tmp/qagent-smoke-build.log 2>&1 || { tail -30 /tmp/qagent-smoke-build.log; exit 1; }

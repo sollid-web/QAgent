@@ -44,6 +44,8 @@ export interface CachedLine {
   redeemed: bigint;
   expiresAt: number;
   fetchedAt: number;
+  /** The owner reported the rider's phone lost (QAgentVault.issuerRevoked). Vouchers still pay out. */
+  riderLost?: boolean;
 }
 
 /**
@@ -217,7 +219,7 @@ const isUint64 = (n: unknown): n is number => typeof n === "number" && Number.is
 
 export function decodeVoucher(code: string): Voucher {
   const trimmed = code.trim();
-  if (!trimmed.startsWith(PREFIX)) throw new VoucherFormatError("This isn't a QAgent voucher.");
+  if (!trimmed.startsWith(PREFIX)) throw new VoucherFormatError("This isn't a QAgent voucher. Ask the rider to show the QR from their Pay page, or paste the whole code starting with qav1.");
   let o: Record<string, unknown>;
   try {
     o = JSON.parse(unb64url(trimmed.slice(PREFIX.length)));

@@ -2,6 +2,7 @@ import { qagentVaultAbi } from "@aevum-kit/aevum";
 import { decodeEventLog, toFunctionSelector, type Address, type Hex } from "viem";
 import { short } from "@/lib/order";
 import { fmt } from "@/lib/qagent";
+import { VAULT_ERRORS } from "@/lib/errors";
 
 /** Vault custom errors by 4-byte selector, to name the reason in SettlementRejected. */
 const errorBySelector = new Map(
@@ -36,7 +37,8 @@ export function vaultErrorName(selector: Hex): string {
 /** Why the vault skipped an item in a batch, as a sentence ("Not settled: its time window had closed."). */
 export function rejectionReason(selector: Hex): string {
   const name = vaultErrorName(selector);
-  return `Not settled: ${ERROR_WORDS[name] ?? name}.`;
+  const e = VAULT_ERRORS[name];
+  return e ? `Not settled: ${ERROR_WORDS[name] ?? e.what.replace(/\.$/, "")}. ${e.fix}` : "Not settled: the vault refused it without a reason. Ask the rider for a new voucher.";
 }
 
 /** One vault event, in words. */
@@ -112,7 +114,7 @@ export function describeVaultLog(r: Raw, agentish: (a: Address) => string): Item
       };
     case "SettlementRejected": {
       const name = vaultErrorName(a.errorSelector);
-      return { ...base, kind: "safety", text: `The vault skipped a queued item (${short(a.key)}): ${ERROR_WORDS[name] ?? name}` };
+      return { ...base, kind: "safety", text: `The vault skipped a queued item (${short(a.key)}): ${ERROR_WORDS[name] ?? VAULT_ERRORS[name]?.what.replace(/\.$/, "").toLowerCase() ?? "no reason given"}` };
     }
     default:
       return null;

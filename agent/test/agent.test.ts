@@ -290,3 +290,15 @@ describe("daemon against a local chain", () => {
     assert.equal(res.status, 401);
   });
 });
+
+describe("agent problems in plain words", () => {
+  it("never shows a database or RPC dump to the owner", async () => {
+    const { humanError } = await import("../src/humanize");
+    const d1 = humanError(new Error("D1_ERROR: no such table: voucher_redemptions: SQLITE_ERROR"));
+    assert.ok(!/D1|SQLITE|table/i.test(d1) && /safe/i.test(d1), d1);
+    assert.match(humanError(new Error("The request took too long to respond.\n\nURL: https://rpc-test.qday.info\nRequest body: {...}")), /slow to answer/);
+    assert.match(humanError(new Error("insufficient funds for gas * price + value")), /out of tQDAY/);
+    assert.match(humanError(new Error("nonce too low")), /crossed/);
+    assert.ok(!humanError(new Error("x\nURL: secret")).includes("URL"));
+  });
+});

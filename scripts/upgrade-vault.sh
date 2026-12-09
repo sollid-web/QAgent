@@ -93,6 +93,8 @@ if [ -n "${SKIP_WORKERS:-}" ]; then echo "  · skipped (SKIP_WORKERS)"; else (
   npx wrangler deploy --var "VAULT_ADDRESS:$NEW" >/dev/null && echo "  ✓ agent deployed"
 ); fi
 
+# Keep the config files in step, so a plain `wrangler deploy` later doesn't point back at the old vault.
+sed -i -E "s|^VAULT_ADDRESS = \".*\"|VAULT_ADDRESS = \"$NEW\"|" agent/wrangler.toml agent/wrangler.signer.toml && echo "  ✓ wrangler config updated (commit it)"
 sed -i "s|^export V=.*|export V=$NEW|" "$ENV_FILE"
 grep -q "^export V_OLD=" "$ENV_FILE" && sed -i "s|^export V_OLD=.*|export V_OLD=$OLD|" "$ENV_FILE" || echo "export V_OLD=$OLD" >> "$ENV_FILE"
 echo "  ✓ V saved in $ENV_FILE (old vault kept as V_OLD)"

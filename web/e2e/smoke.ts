@@ -23,9 +23,12 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { encodeVoucher, qagentVaultAbi, randomId, redeemBatchArgs, signVoucher } from "@aevum-kit/aevum";
+
+import { looksTechnical } from "../src/lib/errors";
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3100";
 const RPC = process.env.RPC ?? "http://127.0.0.1:8545";
@@ -46,10 +49,10 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 /** An EIP-1193 wallet in the page: owner account, starts on `startChain`, forwards everything else to anvil. */
-function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = false) {
+function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = false, rejectTx = false) {
   return `(() => {
     const RPC = ${JSON.stringify(RPC)};
-    let chainId = ${startChain};
+    let chainId = Number(sessionStorage.getItem("mock:chain") || ${startChain}); // a wallet keeps its chain across page loads
     // Decline only the very first switch request (the auto-prompt), even across reloads.
     let rejectNext = ${rejectFirstSwitch} && !sessionStorage.getItem("mock:declined");
     const listeners = {};
@@ -68,10 +71,12 @@ function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = fals
           window.__switchCalls++;
           if (rejectNext) { rejectNext = false; sessionStorage.setItem("mock:declined", "1"); const e = new Error("User rejected the request."); e.code = 4001; throw e; }
           chainId = parseInt(params[0].chainId, 16);
+          sessionStorage.setItem("mock:chain", String(chainId));
           emit("chainChanged", "0x" + chainId.toString(16));
           return null;
         }
         if (method === "wallet_addEthereumChain") return null;
+        if (${rejectTx} && method === "eth_sendTransaction") { const e = new Error("User rejected the request."); e.code = 4001; throw e; }
         if (${noGas} && method === "eth_sendTransaction") { const e = new Error("insufficient funds for gas * price + value: have 0 want 21000000000000"); e.code = -32000; throw e; }
         const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: params || [] }) });
         const body = await res.json();
@@ -79,6 +84,7 @@ function mockWallet(startChain: number, rejectFirstSwitch: boolean, noGas = fals
         return body.result;
       },
     };
+    window.__setChainSilently = (n) => { chainId = n; sessionStorage.setItem("mock:chain", String(n)); }; // like a per-site network change that fires no event
     window.ethereum = provider;
     const info = { uuid: "0d9c1d6e-0000-4000-8000-00000000qa01", name: "MetaMask", icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>", rdns: "io.metamask" };
     const announce = () => window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info, provider }) }));
@@ -96,13 +102,40 @@ async function connect(page: Page) {
   await page.waitForTimeout(1500);
 }
 
-async function newPage(browser: Browser, opts: { wallet?: { chain: number; rejectFirstSwitch: boolean; noGas?: boolean } } = {}) {
+async function newPage(browser: Browser, opts: { wallet?: { chain: number; rejectFirstSwitch: boolean; noGas?: boolean; rejectTx?: boolean } } = {}) {
   const ctx: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  if (opts.wallet) await ctx.addInitScript(mockWallet(opts.wallet.chain, opts.wallet.rejectFirstSwitch, opts.wallet.noGas));
+  if (opts.wallet) await ctx.addInitScript(mockWallet(opts.wallet.chain, opts.wallet.rejectFirstSwitch, opts.wallet.noGas, opts.wallet.rejectTx));
+  // The smoke build points at an agent that isn't there; sections that need answers route it themselves.
+  await ctx.route("http://agent.invalid/**", (r) => r.abort("connectionrefused"));
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  // Every section ends with the error audit: whatever problem is on screen must be in plain words with a next step.
+  const close = ctx.close.bind(ctx);
+  ctx.close = async (...a: Parameters<BrowserContext["close"]>) => {
+    for (const p of ctx.pages()) await audit(p, new URL(p.url()).pathname);
+    return close(...a);
+  };
   return { ctx, page, errors };
+}
+
+/** Words that tell a person what to do next. An error without one is a dead end. */
+const NEXT_STEP = /try|tap|ask|check|switch|connect|get |wait|open|enter|use |refresh|reload|nothing (to do|was)|deposit|raise|lower|top up|register|approve|sign|copy|pick|make|don.t accept|resume|tell|redeem|reconnect|scan|paste|send|stay(s)? queued|faucet|→/i;
+
+/** What a person sees as a problem on this page right now: error notes, alerts and red toasts. */
+async function problemsOnScreen(page: Page): Promise<string[]> {
+  const t = await page.locator(".err:visible, [role=alert]:visible, .toast.bad:visible").allInnerTexts().catch(() => [] as string[]);
+  return [...new Set(t.map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean))];
+}
+
+/** The error audit: no technical text, and every problem says what to do. */
+async function audit(page: Page, where: string, opts: { expect?: RegExp } = {}) {
+  const shown = await problemsOnScreen(page);
+  const technical = shown.filter(looksTechnical);
+  const deadEnds = shown.filter((t) => !NEXT_STEP.test(t));
+  if (opts.expect) check(`${where}: explains it`, shown.some((t) => opts.expect!.test(t)), shown.join(" | ").slice(0, 200) || "nothing shown");
+  check(`${where}: errors in plain words (${shown.length} on screen)`, technical.length === 0, technical.join(" | ").slice(0, 200));
+  check(`${where}: every error says what to do`, deadEnds.length === 0, deadEnds.join(" | ").slice(0, 200));
 }
 
 /* ------------------------------------------------------------------ */
@@ -208,8 +241,27 @@ async function networkSwitch(browser: Browser) {
   }
   const chain = await page.evaluate(() => (window as unknown as { ethereum: { request: (a: { method: string }) => Promise<string> } }).ethereum.request({ method: "eth_chainId" }));
   check("button switches the wallet to the app's chain", parseInt(chain, 16) === 31337, `now ${parseInt(chain, 16)}`);
+  // Detection without any action: on Home, a wallet that moves chain without an event is caught when the tab regains focus.
+  await page.goto(`${BASE}/`);
+  await page.waitForTimeout(2500);
+  check("Home: no banner while on the right chain", (await page.getByRole("button", { name: /^Switch to /i }).count()) === 0);
+  await page.evaluate(() => (window as unknown as { __setChainSilently: (n: number) => void }).__setChainSilently(56));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(2000);
+  check("Home: wrong chain detected within 2s, no transaction attempted", (await page.getByRole("button", { name: /^Switch to /i }).count()) > 0);
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
+
+  // A fresh session that connects on the wrong chain: the prompt comes by itself on Home, before anything else.
+  const fresh = await newPage(browser, { wallet: { chain: 56, rejectFirstSwitch: true } });
+  await fresh.page.goto(`${BASE}/`);
+  await fresh.page.waitForTimeout(1000);
+  await connect(fresh.page);
+  await fresh.page.waitForTimeout(3000);
+  const n = await fresh.page.evaluate(() => (window as unknown as { __switchCalls: number }).__switchCalls);
+  check("fresh connect on Home: switch prompted within 3s, before any action", n === 1, `${n} prompt(s)`);
+  check("fresh connect on Home: banner shown after declining", (await fresh.page.getByRole("button", { name: /^Switch to /i }).count()) > 0);
+  await fresh.ctx.close();
 }
 
 async function trySample(browser: Browser) {
@@ -229,6 +281,8 @@ async function trySample(browser: Browser) {
   await page.screenshot({ path: "e2e/out-try.png", fullPage: true });
   await ctx.close();
 }
+
+const pubClientLine = (m: Address) => pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "lines", args: [m] });
 
 async function rulesRevoke(browser: Browser) {
   console.log("\n4. Rules: revoke rider key, named errors");
@@ -258,12 +312,28 @@ async function rulesRevoke(browser: Browser) {
   // An action the owner can't afford: open a line bigger than the free balance → an explained error.
   const merchant2 = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
   await page.locator("input[placeholder='0x… fuel station']").fill(merchant2);
-  await page.locator("input[placeholder='0x… from the Rider page']").fill(RIDER.address);
+  await page.locator("input[placeholder^='Paste from the Pay page']").fill(RIDER.address);
   await page.locator("input[placeholder^='up to']").fill("100000");
   await page.getByRole("button", { name: /open line/i }).first().click();
   await page.waitForTimeout(2500);
   const err2 = (await page.locator("[role=alert]").allInnerTexts()).join(" | ");
   check("too-large line gives a plain error", err2.length > 0, err2.slice(0, 160));
+  // A passkey rider, as "Copy key" on the Pay page gives it: the owner pastes it and opens a line, in the app.
+  const { P256 } = await import("ox");
+  const pkPoint = P256.getPublicKey({ privateKey: P256.randomPrivateKey() });
+  const pkText = `0x${pkPoint.x.toString(16).padStart(64, "0")}${pkPoint.y.toString(16).padStart(64, "0")}`;
+  const shop = privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address;
+  await page.locator("input[placeholder='0x… fuel station']").fill(shop);
+  await page.locator("input[placeholder^='Paste from the Pay page']").fill(pkText);
+  await page.locator("input[placeholder^='up to']").fill("0.5");
+  await page.waitForTimeout(1500);
+  const openBtn = page.getByRole("button", { name: /Register the rider's passkey and open line/ });
+  check("passkey key accepted in the owner's form", (await openBtn.count()) === 1);
+  if (await openBtn.count()) await openBtn.click();
+  await page.waitForTimeout(6000);
+  const shopLine = (await pubClientLine(shop)) as unknown as readonly [Address, bigint, bigint];
+  const { passkeyAddress } = await import("@aevum-kit/aevum");
+  check("line opened for the passkey rider from the app", shopLine[2] === 500_000n && shopLine[0] === passkeyAddress(`0x${pkText.slice(2, 66)}`, `0x${pkText.slice(66)}`), `line ${shopLine[2]} · on screen: ${(await problemsOnScreen(page)).join(" | ").slice(0, 200)}`);
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await page.screenshot({ path: "e2e/out-rules.png", fullPage: true });
   await ctx.close();
@@ -284,9 +354,11 @@ async function merchantRecovery(browser: Browser) {
   await page.waitForTimeout(3000);
 
   // The relayer is busy: every voucher comes back "already being redeemed".
-  await page.route("**/api/redeem", (route) =>
-    route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ results: [{ status: "refused", reason: "This voucher is already being redeemed." }, { status: "refused", reason: "This voucher is already being redeemed." }] }) }),
-  );
+  let busyCalls = 0;
+  await page.route("**/api/redeem", (route) => {
+    busyCalls++;
+    return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ results: [{ status: "refused", reason: "This voucher is already being redeemed." }, { status: "refused", reason: "This voucher is already being redeemed." }] }) });
+  });
   await ctx.setOffline(true);
   for (const v of [ok1, bad]) {
     if (!(await page.locator("textarea").isVisible())) await page.locator("summary", { hasText: "Paste it" }).click();
@@ -302,12 +374,14 @@ async function merchantRecovery(browser: Browser) {
   check("busy relayer: vouchers stay queued, not rejected", /to redeem/.test(text) && !/rejected/i.test(text));
   check("busy relayer: the reason is shown", /already being redeemed/i.test(text));
 
-  // Reload mid-flow: the queue is still there.
-  await page.unroute("**/api/redeem");
+  // Reload mid-flow (relayer still busy): the queue is still there, and the phone tries again without a tap.
+  const before = busyCalls;
   await page.reload();
   await page.waitForTimeout(3000);
   text = await page.locator("main").innerText();
   check("queue survives a reload", (text.match(/to redeem/g) ?? []).length >= 2 || /Redeem 2/.test(text));
+  check("after a failed try, it retries by itself", busyCalls > before, `${busyCalls - before} retries`);
+  await page.unroute("**/api/redeem");
 
   // A real mixed batch on-chain: ok1 is valid, "bad" has a broken signature (same voucherId), so the
   // vault settles one and skips the other with SettlementRejected. Hand the merchant that transaction.
@@ -348,6 +422,186 @@ async function faucetLink(browser: Browser) {
   await ctx.close();
 }
 
+/** Breaks things on purpose (servers down, busy, broken; wallet says no) and audits what the person sees. */
+async function errorAudit(browser: Browser) {
+  console.log("\n7. Every error: plain words + what to do");
+
+  // Agent down: Home's log and the Evidence page.
+  {
+    const { ctx, page } = await newPage(browser);
+    await page.goto(`${BASE}/`);
+    await page.waitForTimeout(6000);
+    await audit(page, "agent down → Home", { expect: /agent/i });
+    await page.goto(`${BASE}/evidence`);
+    await page.waitForTimeout(6000);
+    await audit(page, "agent down → Evidence", { expect: /agent/i });
+    await ctx.close();
+  }
+
+  // Ask QAgent when the agent is down, busy, broken, or answers with a raw database error.
+  const answers: [string, (r: import("playwright").Route) => Promise<void>, RegExp][] = [
+    ["agent unreachable", (r) => r.abort("connectionrefused"), /Couldn't reach the agent/],
+    ["agent busy (429)", (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: "rate limited" }) }), /busy/],
+    ["agent crashed (500, HTML page)", (r) => r.fulfill({ status: 500, contentType: "text/html", body: "<html>Internal Server Error</html>" }), /having a problem/],
+    ["agent database error (500, D1_ERROR)", (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "D1_ERROR: no such table: invoices: SQLITE_ERROR" }) }), /having a problem/],
+    ["agent out of date (404)", (r) => r.fulfill({ status: 404, contentType: "text/plain", body: "Not found" }), /out of date/],
+  ];
+  for (const [name, handler, want] of answers) {
+    const { ctx, page, errors } = await newPage(browser);
+    await ctx.route("http://agent.invalid/api/ask", handler);
+    await page.goto(`${BASE}/`);
+    await page.waitForTimeout(2000);
+    const ask = page.locator("section[aria-label='Ask QAgent'] input.field");
+    if ((await ask.count()) === 0) {
+      check(`Ask: ${name}`, false, "Ask box not on Home");
+      await ctx.close();
+      continue;
+    }
+    await ask.fill("Pay Mama Nkechi 0.2 for the rice");
+    await ask.press("Enter");
+    await page.waitForTimeout(2500);
+    await audit(page, `Ask, ${name}`, { expect: want });
+    check(`Ask, ${name}: no page errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
+    await ctx.close();
+  }
+
+  // Plain-words rules when the agent answers garbage.
+  {
+    const { ctx, page } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
+    await ctx.route("http://agent.invalid/api/plan", (r) => r.fulfill({ status: 502, contentType: "text/html", body: "<html>Bad gateway</html>" }));
+    await page.goto(`${BASE}/rules`);
+    await page.waitForTimeout(1500);
+    await connect(page);
+    const box = page.locator("textarea.field").first();
+    if (await box.count()) {
+      await box.fill("Pause the agent");
+      await page.getByRole("button", { name: "Show me the changes" }).click();
+      await page.waitForTimeout(2500);
+      await audit(page, "Rules in plain words, agent broken", { expect: /agent/i });
+    } else check("Rules in plain words box present", false);
+    await ctx.close();
+  }
+
+  // The wallet says no.
+  {
+    const { ctx, page } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false, rejectTx: true } });
+    await page.goto(`${BASE}/rules`);
+    await page.waitForTimeout(1500);
+    await connect(page);
+    await page.waitForTimeout(1500);
+    await page.getByLabel("Merchant or rider key address").fill(privateKeyToAccount(`0x${randomId().slice(2)}` as Hex).address);
+    await page.waitForTimeout(800);
+    await page.getByRole("button", { name: "Approve rider key" }).click();
+    await page.waitForTimeout(2500);
+    await audit(page, "wallet declined", { expect: /cancelled.*Nothing was sent/ });
+    await ctx.close();
+  }
+
+  // The chain's RPC is down: pages that read the vault.
+  for (const path of ["/activity", "/merchant", "/rider", "/rules"]) {
+    const { ctx, page } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
+    await ctx.route(`${RPC}/**`, (r) => r.abort("connectionrefused"));
+    await ctx.route(RPC, (r) => r.abort("connectionrefused"));
+    await page.goto(`${BASE}${path}`);
+    await page.waitForTimeout(9000);
+    // Pages that read the chain as soon as they open must say so; the rider's page only reads once a merchant is entered.
+    await audit(page, `network down → ${path}`, path === "/rider" ? {} : { expect: /Couldn't reach/ });
+    await ctx.close();
+  }
+
+  // A merchant pastes something that isn't a voucher.
+  {
+    const { ctx, page } = await newPage(browser);
+    await page.goto(`${BASE}/merchant`);
+    await page.waitForTimeout(1500);
+    await page.locator("input.field").first().fill(MERCHANT);
+    await page.waitForTimeout(2500);
+    const code = page.locator("input[placeholder='qav1.…'], textarea[placeholder='qav1.…']").first();
+    if (await code.count()) {
+      await page.getByText("Got the code by message? Paste it").click();
+      await code.fill("hello this is not a voucher");
+      await code.press("Enter").catch(() => {});
+      await page.getByRole("button", { name: /check|accept|read/i }).first().click().catch(() => {});
+      await page.waitForTimeout(1500);
+      await audit(page, "not a voucher", { expect: /voucher|code/i });
+    } else check("voucher paste box present", false);
+    await ctx.close();
+  }
+}
+
+/** The lost-phone switch: what's at risk, one tap to shut the key off, and merchants get warned. */
+async function riderPhones(browser: Browser) {
+  console.log("\n8. Riders' phones: the lost-phone switch");
+  const rider = privateKeyToAccount(generatePrivateKey());
+  const shop = privateKeyToAccount(generatePrivateKey()).address;
+  const block = await pub.getBlock();
+  const hash = await owner.writeContract({ address: VAULT, abi: qagentVaultAbi, functionName: "openLine", args: [shop, rider.address, 1_500_000n, block.timestamp + 2n * 86400n] });
+  await pub.waitForTransactionReceipt({ hash });
+
+  const { ctx, page, errors } = await newPage(browser, { wallet: { chain: 31337, rejectFirstSwitch: false } });
+  await page.goto(`${BASE}/rules`);
+  await page.waitForTimeout(1500);
+  await connect(page);
+  const card = page.locator("#riders");
+  const row = card.locator("li", { hasText: short(rider.address) });
+  await row.waitFor({ timeout: 20_000 }).catch(() => {});
+  let text = (await row.innerText().catch(() => "")).replace(/\s+/g, " ");
+  check("each rider key shows what it could still spend", /1\.50? tUSD8 spendable on 1 line/.test(text), text.slice(0, 160));
+  await row.getByRole("button", { name: "This rider lost their phone" }).click();
+  text = (await row.innerText()).replace(/\s+/g, " ");
+  check("before shutting it off, says exactly what's still at risk and until when", /could still spend up to 1\.50? tUSD8/.test(text) && /until/.test(text), text.slice(0, 200));
+  await row.getByRole("button", { name: "Yes, shut this key off" }).click();
+  await page.waitForTimeout(4000);
+  const revoked = await pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "issuerRevoked", args: [rider.address] });
+  check("one tap revokes the key on-chain", revoked === true);
+  text = (await row.innerText().catch(() => "")).replace(/\s+/g, " ");
+  check("afterwards: reported lost, with what's still spendable", /Reported lost\. Still spendable: 1\.50? tUSD8 on 1 line/.test(text), text.slice(0, 200));
+  check("no new line can be opened for it", await pub
+    .simulateContract({ account: OWNER, address: VAULT, abi: qagentVaultAbi, functionName: "openLine", args: [privateKeyToAccount(generatePrivateKey()).address, rider.address, 1n, block.timestamp + 86400n] })
+    .then(() => false, () => true));
+  check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await page.screenshot({ path: "e2e/out-riders.png", fullPage: true });
+  await ctx.close();
+
+  // The merchant on that line is warned the next time its phone is online.
+  const m = await newPage(browser);
+  await m.page.goto(`${BASE}/merchant`);
+  await m.page.waitForTimeout(1500);
+  await m.page.locator("input[placeholder='0x…']").first().fill(shop);
+  await m.page.getByRole("button", { name: /Save line|Refresh line/ }).click();
+  await m.page.waitForTimeout(3000);
+  check("the merchant's phone warns that the rider's phone was reported lost", /reported this line.s rider phone lost/.test(await m.page.locator("main").innerText()));
+  await m.ctx.close();
+}
+
+/** Approval alerts: owner-only, and a browser that can't do push gets told plainly. */
+async function ownerAlerts(browser: Browser) {
+  console.log("\n9. Owner alerts on the phone");
+  const key = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
+  for (const asOwner of [false, true]) {
+    const { ctx, page, errors } = await newPage(browser, asOwner ? { wallet: { chain: 31337, rejectFirstSwitch: false } } : {});
+    await ctx.grantPermissions(["notifications"], { origin: BASE });
+    await ctx.route("http://agent.invalid/api/push/key", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ publicKey: key }) }));
+    await page.goto(`${BASE}/`);
+    await page.waitForTimeout(1500);
+    if (asOwner) await connect(page);
+    await page.waitForTimeout(1500);
+    const btn = page.getByRole("button", { name: "Notify me on this phone when something needs me" });
+    const visible = await btn.isVisible().catch(() => false);
+    if (!asOwner) {
+      check("alerts: visitors see why they can't turn them on", visible && (await btn.isDisabled()) && (await page.getByText("Connect the owner wallet to turn alerts on.").isVisible()));
+    } else {
+      check("alerts: the owner can turn them on", visible && (await btn.isEnabled()));
+      // Headless Chromium has no push service, so subscribing fails: the error must still be plain.
+      await btn.click();
+      await page.waitForTimeout(4000);
+      await audit(page, "alerts: browser without push", { expect: /notifications|Home Screen|Android/i });
+    }
+    check(`alerts (${asOwner ? "owner" : "visitor"}): no page errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
+    await ctx.close();
+  }
+}
+
 /* ------------------------------------------------------------------ */
 
 const only = process.argv[2];
@@ -359,6 +613,9 @@ try {
   if (!only || only === "merchant") await merchantBatch(browser);
   if (!only || only === "recovery") await merchantRecovery(browser);
   if (!only || only === "faucet") await faucetLink(browser);
+  if (!only || only === "errors") await errorAudit(browser);
+  if (!only || only === "riders") await riderPhones(browser);
+  if (!only || only === "alerts") await ownerAlerts(browser);
 } catch (e) {
   failures++;
   console.error("\n✗ crashed:", (e as Error).message);

@@ -116,6 +116,27 @@ describe("agent as line manager, against a local chain", () => {
     const lines = (await (await handle(new Request("http://agent/api/lines"), env)).json()) as { label: string; line: { available: string } | null }[];
     assert.equal(lines.find((x) => x.label === "Fuel station")?.line?.available, "30");
   });
+
+  it("rider's phone lost: stops refilling, says what's still at risk, closes the line when it ends", async () => {
+    await redeem(25n * ONE); // 5 left: below the refill threshold, so normally it would top up
+    await ownerCall("revokeIssuer", [rider.address]);
+    const r = await runTick(env, "test");
+    assert.equal(r.lines?.toppedUp, 0, r.outcome);
+    assert.equal((await line(station)).limit, 30n * ONE, "no top-up for a revoked rider");
+    const alert = (await logs()).find((l) => /phone reported lost/.test(l.title));
+    assert.ok(alert, "an alert says the agent stopped");
+    assert.match(alert!.detail, /5 tUSD8 is still on line/);
+
+    await c.test.increaseTime({ seconds: 3 * 86400 + 10 });
+    await c.test.mine({ blocks: 1 });
+    const r2 = await runTick(env, "test");
+    assert.equal(r2.lines?.closed, 1, r2.outcome);
+    assert.equal(r2.lines?.opened, 0, "no fresh line for a revoked rider");
+    assert.equal((await line(station)).limit, 0n);
+    const managed = (await (await handle(new Request("http://agent/api/lines"), env)).json()) as { label: string; active: number }[];
+    assert.equal(managed.find((x) => x.label === "Fuel station")?.active, 0, "the agent stops looking after it");
+  });
+
   it("catches up on a far-behind event scan over several ticks instead of failing every tick", async () => {
     const cursor = async () => BigInt((await env.DB.prepare("SELECT value FROM config WHERE key = 'scan_block'").first<{ value: string }>())!.value);
     const start = await c.public.getBlockNumber({ cacheTime: 0 });

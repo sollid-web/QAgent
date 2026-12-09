@@ -15,7 +15,8 @@
     "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "attack": "tsx scripts/attack-ai.ts",
-    "proofs": "tsx scripts/onchain-proofs.ts"
+    "proofs": "tsx scripts/onchain-proofs.ts",
+    "load": "tsx scripts/load-test.ts"
   },
   "dependencies": {
     "@aevum-kit/aevum": "workspace:*",

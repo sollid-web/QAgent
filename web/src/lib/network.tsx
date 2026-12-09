@@ -55,6 +55,8 @@ interface NetworkState {
   switchingTo: Network | null;
   /** Why the last switch failed, in plain words. */
   switchError: string | null;
+  /** The chain the wallet itself reports right now (asked directly, not cached). */
+  walletChainId: number | undefined;
 }
 
 const NetworkContext = createContext<NetworkState | null>(null);
@@ -80,6 +82,34 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
   const [key, setKey] = useState<NetworkKey>(defaultNetwork.key);
   const [switchingTo, setSwitchingTo] = useState<Network | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
+  const [walletChainId, setWalletChainId] = useState<number | undefined>(undefined);
+
+  // Ask the wallet for its chain straight after connecting, and again whenever the tab comes back
+  // into view: some wallets (and per-site network settings) change chain without an event, and the
+  // owner should see "wrong network" before trying anything, not when a transaction fails.
+  useEffect(() => {
+    if (!isConnected) {
+      setWalletChainId(undefined);
+      return;
+    }
+    let stop = false;
+    const ask = async () => {
+      const provider = (await connector?.getProvider?.().catch(() => undefined)) as EIP1193Provider | undefined;
+      const hex = (await provider?.request?.({ method: "eth_chainId" }).catch(() => undefined)) as string | undefined;
+      if (!stop && hex) setWalletChainId(Number.parseInt(hex, 16));
+    };
+    void ask();
+    const again = setTimeout(ask, 1500);
+    const onShow = () => document.visibilityState === "visible" && void ask();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => {
+      stop = true;
+      clearTimeout(again);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("focus", onShow);
+    };
+  }, [isConnected, connector, chainId]);
 
   useEffect(() => {
     try {
@@ -104,7 +134,7 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
       const target = networkByKey(next);
       if (!target) return;
       setSwitchError(null);
-      if (!isConnected || chainId === target.chain.id) {
+      if (!isConnected || (walletChainId ?? chainId) === target.chain.id) {
         setKey(target.key);
         remember(target.key);
         return;
@@ -123,12 +153,14 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
         setSwitchingTo(null);
       }
     },
-    [chainId, isConnected, connector, switchChainAsync],
+    [chainId, walletChainId, isConnected, connector, switchChainAsync],
   );
 
-  // A wallet that connects on a chain this app doesn't use: offer the switch once per session.
+  // A wallet that connects on a chain this app doesn't use: offer the switch once per session,
+  // a moment after connecting, without waiting for the user to try anything.
+  const actual = walletChainId ?? chainId;
   useEffect(() => {
-    if (!isConnected || chainId === undefined || networkByChainId(chainId)) return;
+    if (!isConnected || actual === undefined || networkByChainId(actual)) return;
     try {
       if (sessionStorage.getItem(AUTO_PROMPTED)) return;
       sessionStorage.setItem(AUTO_PROMPTED, "1");
@@ -137,11 +169,11 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
     }
     void select(key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isConnected, chainId]);
+  }, [isConnected, actual]);
 
   const net = networkByKey(key) ?? defaultNetwork;
   return (
-    <NetworkContext.Provider value={{ net, select: (k) => void select(k), switchingTo, switchError }}>{children}</NetworkContext.Provider>
+    <NetworkContext.Provider value={{ net, select: (k) => void select(k), switchingTo, switchError, walletChainId }}>{children}</NetworkContext.Provider>
   );
 }
 

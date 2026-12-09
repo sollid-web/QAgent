@@ -77,3 +77,12 @@ CREATE TABLE IF NOT EXISTS voucher_redemptions (
   PRIMARY KEY (merchant, voucher_id)
 );
 CREATE INDEX IF NOT EXISTS voucher_redemptions_ts ON voucher_redemptions (ts DESC);
+
+-- Phones the owner turned approval alerts on for (Web Push). Only the owner can add one (signed).
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint TEXT PRIMARY KEY,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);

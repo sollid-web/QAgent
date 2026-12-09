@@ -10,6 +10,9 @@ const LATER = [
     PRIMARY KEY (merchant, voucher_id))`,
   "CREATE INDEX IF NOT EXISTS voucher_redemptions_ts ON voucher_redemptions (ts DESC)",
   "CREATE TABLE IF NOT EXISTS reads (ip TEXT NOT NULL, ts INTEGER NOT NULL)",
+  `CREATE TABLE IF NOT EXISTS push_subs (
+    endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+    owner TEXT NOT NULL, created_at INTEGER NOT NULL)`,
 ];
 
 import type { Database } from "./db";

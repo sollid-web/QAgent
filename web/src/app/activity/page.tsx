@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorNote } from "@/components/ErrorNote";
 import { qagentVaultAbi } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
 import { type Address, type Hex, type PublicClient } from "viem";
@@ -8,47 +9,9 @@ import { short } from "@/lib/order";
 import { fmt } from "@/lib/qagent";
 import { useNetwork } from "@/lib/network";
 
-import { describeVaultLog, type Item, type Raw } from "@/lib/vaultEvents";
+import { describeVaultLog, type Item } from "@/lib/vaultEvents";
+import { RPC_WINDOW, vaultLogs } from "@/lib/vaultLogs";
 import { TxLink } from "@/components/TxSheet";
-
-const EXPLORER_API = "https://explorer-test.qday.info/api";
-const RPC_WINDOW = 20_000n;
-
-/** The explorer's Etherscan-style API returns every log of the vault in one call. */
-async function fromExplorer(vault: Address, fromBlock: bigint): Promise<Raw[]> {
-  const url = `${EXPLORER_API}?module=logs&action=getLogs&address=${vault}&fromBlock=${fromBlock}&toBlock=latest`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`explorer HTTP ${res.status}`);
-  const body = (await res.json()) as {
-    status: string;
-    result: { topics: (Hex | null)[]; data: Hex; blockNumber: string; timeStamp: string; transactionHash: Hex; logIndex: string }[] | string;
-  };
-  if (!Array.isArray(body.result)) throw new Error("explorer returned no logs");
-  return body.result.map((l) => ({
-    topics: l.topics.filter(Boolean) as Hex[],
-    data: l.data,
-    blockNumber: BigInt(l.blockNumber),
-    time: Number(BigInt(l.timeStamp)),
-    tx: l.transactionHash,
-    index: Number(BigInt(l.logIndex || "0x0")),
-  }));
-}
-
-/** Fallback: the RPC, which allows 1,000 blocks per call, over the recent window. */
-async function fromRpc(client: PublicClient, vault: Address, fromBlock: bigint): Promise<Raw[]> {
-  const head = await client.getBlockNumber();
-  let start = head > RPC_WINDOW ? head - RPC_WINDOW : 0n;
-  if (fromBlock > start) start = fromBlock;
-  const ranges: [bigint, bigint][] = [];
-  for (let b = start; b <= head; b += 1000n) ranges.push([b, b + 999n > head ? head : b + 999n]);
-  const out: Raw[] = [];
-  for (let i = 0; i < ranges.length; i += 8) {
-    const batch = await Promise.all(ranges.slice(i, i + 8).map(([f, t]) => client.getLogs({ address: vault, fromBlock: f, toBlock: t })));
-    for (const logs of batch)
-      for (const l of logs) out.push({ topics: l.topics as Hex[], data: l.data, blockNumber: l.blockNumber, tx: l.transactionHash, index: l.logIndex });
-  }
-  return out;
-}
 
 const KIND_LABEL: Record<Item["kind"], string> = { pay: "PAY", voucher: "VOUCHER", line: "LINE", owner: "RULES", safety: "SAFETY" };
 
@@ -76,17 +39,7 @@ export default function ActivityPage() {
     enabled: Boolean(client && vault),
     refetchInterval: 20_000,
     queryFn: async () => {
-      const from = net.deployBlock ?? 0n;
-      let raws: Raw[];
-      let source: "explorer" | "rpc" = "explorer";
-      try {
-        if (!net.hasExplorer) throw new Error("no explorer");
-        raws = await fromExplorer(vault!, from);
-      } catch {
-        raws = await fromRpc(client!, vault!, from);
-        source = "rpc";
-      }
-      return { raws, source };
+      return vaultLogs(client!, vault!, net.deployBlock ?? 0n, Boolean(net.hasExplorer));
     },
   });
 
@@ -110,11 +63,11 @@ export default function ActivityPage() {
         </div>
       </div>
 
-      {!vault && <p className="err">No vault configured on {net.label}.</p>}
+      {!vault && <ErrorNote error={`This app has no vault on ${net.label}. Switch to Aevum Testnet with the network picker at the top.`} />}
 
       <div className="card">
         {feed.isLoading && <p className="faint">Reading the vault&apos;s events…</p>}
-        {feed.isError && <p className="err">Couldn&apos;t read the chain: {(feed.error as Error).message.split("\n")[0]}</p>}
+        {feed.isError && <ErrorNote error={feed.error} />}
         {feed.data && (
           <ul className="feed stacked">
             {items.map((i) => (

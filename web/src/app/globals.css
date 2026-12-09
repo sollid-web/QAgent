@@ -305,6 +305,8 @@ table.data td.num { text-align: right; font-variant-numeric: tabular-nums; white
 .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .feed li { display: grid; grid-template-columns: 76px 72px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .feed li:last-child { border-bottom: 0; }
+.feed li > .status, .feed li > .when { align-self: start; height: fit-content; white-space: nowrap; }
+.feed li.rider-row { grid-template-columns: minmax(0, 1fr) auto; }
 .feed .when { color: var(--text-faint); font-size: 12px; padding-top: 2px; }
 .feed .kind { font-family: var(--font-mono); font-size: 11px; color: var(--accent-text); padding-top: 3px; }
 .feed .kind.BLOCK, .feed .kind.ERROR { color: var(--bad); }
@@ -564,6 +566,7 @@ body { min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
 .check-list .ok { color: var(--good); }
 .check-list .no { color: var(--bad); }
 .check-list .sim { color: var(--warn); }
+.alerts-box { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; }
 
 /* Proof & red-team scorecard (components/ProofScorecard.tsx): wraps on phones, no sideways scroll. */
 .card ul.scorecard-list { list-style: none; padding: 0; margin: 14px 0 0; gap: 0; }

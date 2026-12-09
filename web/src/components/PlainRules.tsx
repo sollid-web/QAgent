@@ -1,5 +1,6 @@
 "use client";
 
+import { callJson } from "@/lib/service";
 import { payeeNameHash, qagentVaultAbi } from "@aevum-kit/aevum";
 import { useEffect, useState } from "react";
 import type { Address } from "viem";
@@ -61,9 +62,7 @@ export function PlainRules({ isOwner }: { isOwner: boolean }) {
     setPlan(null);
     setDone({});
     try {
-      const res = await fetch(`${agentUrl}/api/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: q }) });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      const body = await callJson<NonNullable<typeof plan>>("agent", `${agentUrl}/api/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: q }) });
       setPlan(body);
     } catch (e) {
       setError((e as Error).message);
@@ -158,7 +157,7 @@ export function PlainRules({ isOwner }: { isOwner: boolean }) {
         <button type="button" className="btn" disabled={busy || !text.trim()} onClick={() => ask()}>
           {busy ? "Reading…" : "Show me the changes"}
         </button>
-        {error && <p className="err">{error}</p>}
+        <ErrorNote error={error} />
       </div>
       {plan && (
         <div style={{ marginTop: 14 }}>

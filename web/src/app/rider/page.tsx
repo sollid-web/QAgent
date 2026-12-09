@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorNote } from "@/components/ErrorNote";
 import {
   createPasskeyRider,
   encodeVoucher,
@@ -215,7 +216,7 @@ export default function RiderPage() {
         <span className={online ? "online-pill" : "offline-pill"}>{online ? "Online" : "Offline: signing still works"}</span>
       </div>
 
-      {!vault && <p className="err">No vault configured on {net.label}.</p>}
+      {!vault && <ErrorNote error={`This app has no vault on ${net.label}. Switch to Aevum Testnet with the network picker at the top.`} />}
 
       {current ? (
         <div className="card" style={{ maxWidth: 480, margin: "0 auto", width: "100%" }}>
@@ -276,7 +277,7 @@ export default function RiderPage() {
                 ) : (
                   <p className="faint">This browser can&apos;t make passkeys. Use a PIN instead.</p>
                 )}
-                {error && <p className="err">{error}</p>}
+                <ErrorNote error={error} />
                 <button type="button" className="btn ghost small" onClick={() => setUsePin(true)}>
                   {sealed ? "Unlock my PIN key instead" : "Use a PIN instead"}
                 </button>
@@ -323,7 +324,7 @@ export default function RiderPage() {
                     {isAddress(merchant) ? `Paying ${short(merchant)} · scan another` : "Scan the merchant's code"}
                   </button>
                 )}
-                {scanError && <p className="err">{scanError}</p>}
+                <ErrorNote error={scanError} />
                 <details className="more" open={!isAddress(merchant) && recent.length > 0}>
                   <summary>{recent.length ? "Or pick a merchant you've paid, or type the address" : "Or type the merchant's address"}</summary>
                   <div className="form" style={{ marginTop: 10 }}>
@@ -357,10 +358,10 @@ export default function RiderPage() {
                     </button>
                   ))}
                 </div>
-                {isAddress(merchant) && !lineId && (
+                {isAddress(merchant) && !lineId && !(online && l) && (
                   <p className="err">
                     {online
-                      ? "No line for this phone's key at this merchant yet."
+                      ? "No line for this phone's key at this merchant yet. Send the business your key (Copy key below) and ask them to open one."
                       : "This phone hasn't saved this merchant's line. Go online once with the merchant entered."}
                   </p>
                 )}
@@ -368,7 +369,9 @@ export default function RiderPage() {
                   <p className={lineForMe ? "faint" : "err"}>
                     {lineForMe
                       ? `Left on this merchant's line: ${fmt(l[2] - l[3])} tUSD8, until ${new Date(Number(l[1]) * 1000).toLocaleDateString()}.`
-                      : "This merchant has no line for your voucher key. Their phone will refuse the voucher."}
+                      : l[2] > 0n
+                        ? `This merchant's line belongs to another voucher key (${short(l[0])}), not this phone's (${myAddress ? short(myAddress) : "…"}). Each phone has its own key: use the phone the line was opened for, or ask the business to open a line for this one (copy its key below).`
+                        : "This merchant has no credit line yet. The business opens one for your voucher key (copy it below)."}
                   </p>
                 )}
                 <button
@@ -379,7 +382,7 @@ export default function RiderPage() {
                 >
                   {signing ? (passkey ? "Waiting for your fingerprint…" : "Signing…") : passkey ? "Sign with fingerprint" : "Sign voucher"}
                 </button>
-                {error && <p className="err">{error}</p>}
+                <ErrorNote error={error} />
                 {!passkey && (
                   <button type="button" className="btn ghost small" onClick={() => setKey(null)}>
                     Lock
@@ -550,7 +553,7 @@ function KeyGate({
       <button type="button" className="btn big" disabled={busy || !pin || Boolean(problem) || waiting > 0} onClick={go}>
         {busy ? "Working…" : waiting > 0 ? `Try again in ${waiting}s` : mode === "create" ? "Create voucher key" : mode === "protect" ? "Protect with PIN" : "Unlock"}
       </button>
-      {error && <p className="err">{error}</p>}
+      <ErrorNote error={error} />
       {setting && <p className="faint">Longer is safer. If you forget it, the business owner opens new lines for a new key.</p>}
       {onForget &&
         (forgetting ? (

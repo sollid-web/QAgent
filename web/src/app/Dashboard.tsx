@@ -2,7 +2,7 @@
 
 import { TxLink } from "@/components/TxSheet";
 import { AskBar } from "@/components/AskBar";
-import { plainText, STEP } from "@/lib/plain";
+import { plainText, plainTitle, STEP } from "@/lib/plain";
 import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import { useReadContracts } from "wagmi";
 import { agentUrl } from "@/lib/env";
 import { short } from "@/lib/order";
 import { ErrorNote } from "@/components/ErrorNote";
+import { OwnerAlerts } from "@/components/OwnerAlerts";
 import { ProofScorecard } from "@/components/ProofScorecard";
 import type { Initial } from "@/lib/initial";
 import {
@@ -238,9 +239,10 @@ function Approvals({ count, isOwner }: { count: bigint | undefined; isOwner: boo
     );
 
   return (
-    <div className="card">
+    <div className="card" id="approvals">
       <h2>Waiting for your approval</h2>
       <p className="sub">Agent payments above the approval threshold. Nothing moves until you approve, and each lapses after 7 days.</p>
+      <OwnerAlerts isOwner={isOwner} />
       {pending.length === 0 ? (
         <p className="faint">Nothing waiting.</p>
       ) : (
@@ -410,7 +412,7 @@ function Invoices({ initial }: { initial: Seed<AgentInvoice[]> }) {
           </tbody>
         </table>
       </div>
-      {q.isError && <p className="err" style={{ padding: 22 }}>Can&apos;t reach the agent at {agentUrl}.</p>}
+      {q.isError && <ErrorNote error="The agent isn't answering right now, so its log can't be shown. Payments in the vault are unaffected. Refresh in a minute." />}
     </div>
   );
 }
@@ -478,7 +480,7 @@ function Feed({ initial }: { initial: Seed<AgentLog[]> }) {
             <details key={g.key} className={`proof ${out.tone}`}>
               <summary>
                 <span className={`status-pill ${out.tone}`}>{out.label}</span>
-                <span className="proof-title">{plain(head.title)}</span>
+                <span className="proof-title">{plain(plainTitle(head.title))}</span>
                 <span className="proof-meta">
                   {head.detail && <span className="proof-detail">{plain(head.detail)}</span>}
                   <span suppressHydrationWarning>
@@ -492,7 +494,7 @@ function Feed({ initial }: { initial: Seed<AgentLog[]> }) {
                   <li key={l.id}>
                     <span className={`kind ${l.kind}`}>{STEP[l.kind] ?? l.kind.toLowerCase()}</span>
                     <span>
-                      {plain(l.title)}
+                      {plain(plainTitle(l.title))}
                       {l.detail && <div className="detail">{plain(l.detail)}</div>}
                     </span>
                   </li>

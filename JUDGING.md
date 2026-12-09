@@ -77,6 +77,16 @@ Batch settlement load test: 25 offline vouchers settled in one `redeemBatch` (49
 | UserOperation paying the attacker: in the session's scope, refused by the vault on-chain | [`0x16e1f2ca…`](https://explorer-test.qday.info/tx/0x16e1f2ca3efb8c035d75fdb8b319889e9e8c21c93114fc6950009637a5cf90a8) |
 | UserOperation over the session cap (1.50 > 1.00) | rejected by the bundler at validation (`Invalid account signature`), never on-chain |
 
+### Scale: 50 invoices at once
+
+The agent's real API and engine, against the real vault on a chain with 2-second blocks: **50 invoices settled in 8.7 seconds, in one tick (345 payments a minute)**, all paid, none failed. Before batching it took 10 ticks, about 10 minutes. The vault's caps still hold inside a batch: the agent keeps running totals and holds back anything the vault would refuse. Details: [docs/LOAD.md](docs/LOAD.md). Reproduce with `cd agent && pnpm load`.
+
+### When something goes wrong
+
+- **Approval alerts on the owner's phone.** A notification when a payment waits for approval, when a payment to a swapped wallet is blocked, or when vouchers are redeemed unusually fast. Web Push encrypted by the agent itself (no third-party service), and only the vault owner can sign a phone up.
+- **Lost-phone switch.** Rules → Riders' phones shows each rider key and what it could still spend. "This rider lost their phone" shuts the key off on-chain for good, the agent stops refilling its lines, the owner sees exactly what's still at risk and until when, and merchants on those lines are warned next time they're online.
+- **Every error says what happened and what to do.** An end-to-end test breaks the network, the agent, the relayer and the wallet on purpose and fails if any screen shows technical text or a dead end.
+
 ### Live on Aevum: transactions you can open
 
 | What happened | Transaction |
