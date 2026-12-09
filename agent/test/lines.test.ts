@@ -4,6 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { qagentVaultAbi, redeemArgs, signVoucher } from "@aevum-kit/aevum";
 import { handle, runTick, type Env } from "../src/index";
+import { MAX_SCAN_BLOCKS } from "../src/lines";
 import { addr, clients, deploy, KEYS, memoryDb, startAnvil } from "./helpers";
 
 describe("agent as line manager, against a local chain", () => {
@@ -114,5 +115,20 @@ describe("agent as line manager, against a local chain", () => {
     assert.equal(ev.voucherRedemptions.length, 1);
     const lines = (await (await handle(new Request("http://agent/api/lines"), env)).json()) as { label: string; line: { available: string } | null }[];
     assert.equal(lines.find((x) => x.label === "Fuel station")?.line?.available, "30");
+  });
+  it("catches up on a far-behind event scan over several ticks instead of failing every tick", async () => {
+    const cursor = async () => BigInt((await env.DB.prepare("SELECT value FROM config WHERE key = 'scan_block'").first<{ value: string }>())!.value);
+    const start = await c.public.getBlockNumber({ cacheTime: 0 });
+    await c.public.request({ method: "anvil_mine" as never, params: ["0x61a8"] as never }); // 25,000 blocks
+    await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'scan_block'").bind(start.toString()).run();
+    const errorsBefore = (await logs()).filter((x) => x.kind === "ERROR").length;
+
+    await runTick(env, "test");
+    assert.equal(await cursor(), start + MAX_SCAN_BLOCKS);
+    await runTick(env, "test");
+    assert.equal(await cursor(), start + 2n * MAX_SCAN_BLOCKS);
+    await runTick(env, "test");
+    assert.equal(await cursor(), await c.public.getBlockNumber({ cacheTime: 0 }), "caught up to the head");
+    assert.equal((await logs()).filter((x) => x.kind === "ERROR").length, errorsBefore);
   });
 });

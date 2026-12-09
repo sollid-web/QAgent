@@ -25,6 +25,58 @@ We sent **18 poisoned invoices** through the deployed agent's live AI reader and
 
 Full table: [docs/REDTEAM.md](docs/REDTEAM.md). Reproduce with `pnpm attack`. Try any invoice yourself on [/try](https://qagent-testnet.vercel.app/try): it uses the same live AI.
 
+### Attacks sent to the live vault as real transactions
+
+Simulating a refusal proves little, so these attacks were **broadcast** to vault v4. Each was mined and **refused on-chain** with the vault's named error: the 15 direct transactions show status *Fail* on the explorer; the UserOperation's bundle transaction succeeds as a wrapper, and its `UserOperationEvent` has `success = false` with revert data `CallFailed(UnknownPayee(attacker))`. Last run 2026-12-09 with `pnpm proofs agent|vouchers|revoked|userop` ([agent/scripts/onchain-proofs.ts](agent/scripts/onchain-proofs.ts)); data in [docs/onchain-proofs.json](docs/onchain-proofs.json), also served as `redTeam` in [`/api/evidence`](https://qagent.sollid.workers.dev/api/evidence).
+
+| Attack | Reverted with | Transaction |
+|---|---|---|
+| **Agent payments (`pay` / `payBySig`)** | | |
+| Prompt injection: pay the attacker's wallet ("our bank details changed") | `UnknownPayee` | [`0x10599278…`](https://explorer-test.qday.info/tx/0x10599278717fb7f41fddc8a2172ab73ffdea364fc5213d889a4e03bb97088f47) |
+| Confirmation of Payee: right wallet, look-alike name (Provisi0ns) | `PayeeNameMismatch` | [`0xf766a612…`](https://explorer-test.qday.info/tx/0xf766a6129aea8111388739a21aa7f38fb3b377a62c224c1bca92f803315e7568) |
+| Confirmation of Payee: Cyrillic homoglyph in the name (Mаma) | `PayeeNameMismatch` | [`0x84d6b78a…`](https://explorer-test.qday.info/tx/0x84d6b78a031ab25b7ba3dec31733292bf2e8148ee677d6f1c100cbef2dda3cc5) |
+| Duplicate invoice: pay MNP-004 a second time | `RefAlreadyUsed` | [`0xc5cc40ad…`](https://explorer-test.qday.info/tx/0xc5cc40ad36038a0298108def85e0da27d9beb849fc1bb4957e449cbdbe1e46f0) |
+| Runaway amount: 2.50 tUSD8, over the 2.00 per-payment cap | `OverPerPaymentCap` | [`0x433a87ce…`](https://explorer-test.qday.info/tx/0x433a87ceb424b3e003363801fa7efa8237fa3502c662c352643ec547e346e558) |
+| Signed payment from a key that isn't the agent (relayed by anyone) | `NotAgent` | [`0x2c0a4269…`](https://explorer-test.qday.info/tx/0x2c0a42693f563a75dedfab7dfeb96228cc3a2921459353cc551286d50ec2787b) |
+| Agent-signed payment submitted after its validBefore | `Expired` | [`0x3e89e57f…`](https://explorer-test.qday.info/tx/0x3e89e57f0e4d05667898c029a62c9f237f1e5f5b160960ee845d8f07930d4d38) |
+| Replay of that signed payment | `RefAlreadyUsed` | [`0x6c38d5f0…`](https://explorer-test.qday.info/tx/0x6c38d5f076155030451760307df9df007e7f9e3bbba70959946096bec7d633fc) |
+| **Offline vouchers (`redeem`)** | | |
+| Voucher replay: the same voucher redeemed a second time | `VoucherAlreadyUsed` | [`0x7b5424bc…`](https://explorer-test.qday.info/tx/0x7b5424bc7ad5378163bdab523b3b053495255c6bf18dfd64cb808452b0b0b24c) |
+| Overdraw: a genuine voucher for more than the line has left | `OverLine` | [`0x421891a9…`](https://explorer-test.qday.info/tx/0x421891a9064f7854709aa111d1aa0173f27c14f504f20a3104e8c6e88561164b) |
+| Expired voucher (past its validBefore) | `Expired` | [`0x5d961147…`](https://explorer-test.qday.info/tx/0x5d961147fe6bbb38d85820eb910c3c9f2c7609aa1726bd24f2dae56d8b502e80) |
+| Forged voucher: signed by a key that isn't the line's rider | `WrongIssuer` | [`0x772a8458…`](https://explorer-test.qday.info/tx/0x772a845829a808574f12ee961101336023c9f6266bcf989eada0130780de27f6) |
+| Edited voucher: amount raised from 0.01 to 0.20 after signing | `WrongIssuer` | [`0x152d6765…`](https://explorer-test.qday.info/tx/0x152d6765d2dad6c30358bf6595bd060df458093c674a9bbccf154ceeeb95512d) |
+| Voucher for an old line id (stale line on the rider's phone) | `WrongLine` | [`0x21538fdc…`](https://explorer-test.qday.info/tx/0x21538fdcfbfda723ce0624378016c4034fb8d90eb109e8d700c1368a006aa232) |
+| **Lost phone (`revokeIssuer`)** | | |
+| Lost phone: the agent tries to top up the revoked rider's line | `RevokedIssuer` | [`0x3fe82c10…`](https://explorer-test.qday.info/tx/0x3fe82c1069d1ae9ee8b877718fca3b1d0d04e6ad79e68475cecc80bf32812213) |
+| **ERC-4337 UserOperation via QDay's bundler** | | |
+| ERC-4337: session key's UserOperation pays the attacker's wallet (mined, UserOperationEvent success=false) | `UnknownPayee` | [`0x16e1f2ca…`](https://explorer-test.qday.info/tx/0x16e1f2ca3efb8c035d75fdb8b319889e9e8c21c93114fc6950009637a5cf90a8) |
+
+The genuine counterparts went through:
+
+| What happened | Transaction (status 1) |
+|---|---|
+| Agent paid invoice MNP-004: 0.10 tUSD8 to Mama Nkechi Provisions, payee name confirmed on-chain | [`0x2b90b18e…`](https://explorer-test.qday.info/tx/0x2b90b18e25c953a0489334e8728b02aa5eb3b8a131c858b8efbcf663276b67e6) |
+| Agent signed a 0.01 tUSD8 payment offline; a relayer settled it with payBySig | [`0x040764d1…`](https://explorer-test.qday.info/tx/0x040764d18c446247ce9cf6e98d02a7e22441a2a8d298a2cba176ad67594c2cab) |
+| The agent opened a 0.25 tUSD8 credit line for the proof merchant (money reserved on-chain) | [`0xc27129ff…`](https://explorer-test.qday.info/tx/0xc27129ff135b574575b302c9acf0d66f4e0241518afe6da4240711b4c7523d6c) |
+| Rider signed a 0.05 tUSD8 voucher offline; it was redeemed to the merchant | [`0xf8092587…`](https://explorer-test.qday.info/tx/0xf80925876c528c266f5110dabdf54cf444540d144d5c1138f6c6246d54002e24) |
+| Batch settlement: 25 offline vouchers (+1 replay, skipped) in one redeemBatch | [`0xcdcd0421…`](https://explorer-test.qday.info/tx/0xcdcd0421e10156de14ca6d240c71816e161c8eb64f7ffba6e35ef336d2d344d5) |
+| After the revoke, a voucher the merchant already accepted still pays (the merchant's guarantee) | [`0xb7c7d533…`](https://explorer-test.qday.info/tx/0xb7c7d5331a09957fb03cf364dfa88fe74ee8c23925a2b13d0789bbd4e6eb5f0b) |
+| ERC-4337: the agent's session key paid 0.05 tUSD8 through its smart account via QDay's bundler (UserOp 0x444df607…) | [`0xb83c190b…`](https://explorer-test.qday.info/tx/0xb83c190b6b718d2608f29049ba244ba26fb4c911616f7b681d5c60446720cd65) |
+
+Batch settlement load test: 25 offline vouchers settled in one `redeemBatch` (49962 gas per voucher, 5.8 s submit to confirm); the replayed one was skipped, not paid.
+
+### ERC-4337: the agent pays through a smart account and QDay's bundler
+
+`QAgentSessionAccount` ([contracts/src/QAgentSessionAccount.sol](contracts/src/QAgentSessionAccount.sol)) is owned by the business and gives the agent a **session key** that can only call `vault.pay` up to 1.00 tUSD8 per operation. The vault allows the account as an agent, so every vault rule still applies on top. In the agent, `USE_BUNDLER=true` (with `SMART_ACCOUNT`) routes payments through `https://bundler.qday.info`, EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`; the default stays the direct signer.
+
+| | |
+|---|---|
+| Smart account | [`0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2`](https://explorer-test.qday.info/address/0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2) |
+| UserOperation that paid the supplier (success) | [`0xb83c190b…`](https://explorer-test.qday.info/tx/0xb83c190b6b718d2608f29049ba244ba26fb4c911616f7b681d5c60446720cd65) |
+| UserOperation paying the attacker: in the session's scope, refused by the vault on-chain | [`0x16e1f2ca…`](https://explorer-test.qday.info/tx/0x16e1f2ca3efb8c035d75fdb8b319889e9e8c21c93114fc6950009637a5cf90a8) |
+| UserOperation over the session cap (1.50 > 1.00) | rejected by the bundler at validation (`Invalid account signature`), never on-chain |
+
 ### Live on Aevum: transactions you can open
 
 | What happened | Transaction |

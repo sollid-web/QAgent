@@ -108,10 +108,16 @@ async function rpc<T>(url: string, method: string, params: unknown[], fetchFn: t
   return json.result;
 }
 
-/** Build an unsigned UserOperation for `execute(vault, 0, inner)`, with gas from the bundler. */
+export type UserOpGas = { callGasLimit: bigint; verificationGasLimit: bigint; preVerificationGas: bigint };
+
+/**
+ * Build an unsigned UserOperation for `execute(vault, 0, inner)`, with gas from the bundler.
+ * `gas` skips the estimate: the bundler's estimate runs the call, so a call the vault will refuse
+ * can only reach the chain (and revert there, on the record) with limits given up front.
+ */
 export async function prepareUserOp(
   client: PublicClient,
-  args: { account: Address; vault: Address; inner: Hex; bundlerUrl: string; fetchFn?: typeof fetch },
+  args: { account: Address; vault: Address; inner: Hex; bundlerUrl: string; fetchFn?: typeof fetch; gas?: UserOpGas },
 ): Promise<UserOpJson> {
   const callData = executeCallData(args.vault, args.inner);
   const [nonce, block, priority] = await Promise.all([
@@ -132,6 +138,7 @@ export async function prepareUserOp(
     maxPriorityFeePerGas,
     signature: DUMMY_SIG,
   };
+  if (args.gas) return toJson({ ...draft, ...args.gas, signature: "0x" });
   const est = await rpc<{ callGasLimit: Hex; verificationGasLimit: Hex; preVerificationGas: Hex }>(
     args.bundlerUrl,
     "eth_estimateUserOperationGas",

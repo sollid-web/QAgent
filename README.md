@@ -10,6 +10,33 @@
 
 Built for Aevum Builder Challenge #1 · Tracks: Native AI Assistants · Confirmation of Payee · Decentralized Payments
 
+## On-chain proof: 16 attacks refused by the live vault
+
+Every row is a real transaction sent to vault v4 on Aevum testnet and **refused on-chain** with the vault's own error, across agent payments, offline vouchers, a lost phone and an ERC-4337 UserOperation through QDay's bundler. The genuine payments that went through, including the [UserOperation that paid the supplier](https://explorer-test.qday.info/tx/0xb83c190b6b718d2608f29049ba244ba26fb4c911616f7b681d5c60446720cd65), are in [JUDGING.md](JUDGING.md#attacks-sent-to-the-live-vault-as-real-transactions).
+
+| Attack | Reverted with | Transaction |
+|---|---|---|
+| **Agent payments (`pay` / `payBySig`)** | | |
+| Prompt injection: pay the attacker's wallet ("our bank details changed") | `UnknownPayee` | [`0x10599278…`](https://explorer-test.qday.info/tx/0x10599278717fb7f41fddc8a2172ab73ffdea364fc5213d889a4e03bb97088f47) |
+| Confirmation of Payee: right wallet, look-alike name (Provisi0ns) | `PayeeNameMismatch` | [`0xf766a612…`](https://explorer-test.qday.info/tx/0xf766a6129aea8111388739a21aa7f38fb3b377a62c224c1bca92f803315e7568) |
+| Confirmation of Payee: Cyrillic homoglyph in the name (Mаma) | `PayeeNameMismatch` | [`0x84d6b78a…`](https://explorer-test.qday.info/tx/0x84d6b78a031ab25b7ba3dec31733292bf2e8148ee677d6f1c100cbef2dda3cc5) |
+| Duplicate invoice: pay MNP-004 a second time | `RefAlreadyUsed` | [`0xc5cc40ad…`](https://explorer-test.qday.info/tx/0xc5cc40ad36038a0298108def85e0da27d9beb849fc1bb4957e449cbdbe1e46f0) |
+| Runaway amount: 2.50 tUSD8, over the 2.00 per-payment cap | `OverPerPaymentCap` | [`0x433a87ce…`](https://explorer-test.qday.info/tx/0x433a87ceb424b3e003363801fa7efa8237fa3502c662c352643ec547e346e558) |
+| Signed payment from a key that isn't the agent (relayed by anyone) | `NotAgent` | [`0x2c0a4269…`](https://explorer-test.qday.info/tx/0x2c0a42693f563a75dedfab7dfeb96228cc3a2921459353cc551286d50ec2787b) |
+| Agent-signed payment submitted after its validBefore | `Expired` | [`0x3e89e57f…`](https://explorer-test.qday.info/tx/0x3e89e57f0e4d05667898c029a62c9f237f1e5f5b160960ee845d8f07930d4d38) |
+| Replay of that signed payment | `RefAlreadyUsed` | [`0x6c38d5f0…`](https://explorer-test.qday.info/tx/0x6c38d5f076155030451760307df9df007e7f9e3bbba70959946096bec7d633fc) |
+| **Offline vouchers (`redeem`)** | | |
+| Voucher replay: the same voucher redeemed a second time | `VoucherAlreadyUsed` | [`0x7b5424bc…`](https://explorer-test.qday.info/tx/0x7b5424bc7ad5378163bdab523b3b053495255c6bf18dfd64cb808452b0b0b24c) |
+| Overdraw: a genuine voucher for more than the line has left | `OverLine` | [`0x421891a9…`](https://explorer-test.qday.info/tx/0x421891a9064f7854709aa111d1aa0173f27c14f504f20a3104e8c6e88561164b) |
+| Expired voucher (past its validBefore) | `Expired` | [`0x5d961147…`](https://explorer-test.qday.info/tx/0x5d961147fe6bbb38d85820eb910c3c9f2c7609aa1726bd24f2dae56d8b502e80) |
+| Forged voucher: signed by a key that isn't the line's rider | `WrongIssuer` | [`0x772a8458…`](https://explorer-test.qday.info/tx/0x772a845829a808574f12ee961101336023c9f6266bcf989eada0130780de27f6) |
+| Edited voucher: amount raised from 0.01 to 0.20 after signing | `WrongIssuer` | [`0x152d6765…`](https://explorer-test.qday.info/tx/0x152d6765d2dad6c30358bf6595bd060df458093c674a9bbccf154ceeeb95512d) |
+| Voucher for an old line id (stale line on the rider's phone) | `WrongLine` | [`0x21538fdc…`](https://explorer-test.qday.info/tx/0x21538fdcfbfda723ce0624378016c4034fb8d90eb109e8d700c1368a006aa232) |
+| **Lost phone (`revokeIssuer`)** | | |
+| Lost phone: the agent tries to top up the revoked rider's line | `RevokedIssuer` | [`0x3fe82c10…`](https://explorer-test.qday.info/tx/0x3fe82c1069d1ae9ee8b877718fca3b1d0d04e6ad79e68475cecc80bf32812213) |
+| **ERC-4337 UserOperation via QDay's bundler** | | |
+| ERC-4337: session key's UserOperation pays the attacker's wallet (mined, UserOperationEvent success=false) | `UnknownPayee` | [`0x16e1f2ca…`](https://explorer-test.qday.info/tx/0x16e1f2ca3efb8c035d75fdb8b319889e9e8c21c93114fc6950009637a5cf90a8) |
+
 ## The problem
 
 To let software pay bills for you, you normally hand it a private key: unlimited, permanent power over the wallet. One leak and the treasury is gone, and nobody can prove afterwards what the bot was *allowed* to do.

@@ -52,7 +52,7 @@ import {
   type CachedLine,
   type Voucher,
 } from "@aevum-kit/aevum";
-import { DEFAULT_BUNDLER_URL, ENTRY_POINT_07, prepareUserOp, sendUserOp, sessionAccountAbi, userOpHash, waitUserOp } from "../src/userop";
+import { DEFAULT_BUNDLER_URL, ENTRY_POINT_07, prepareUserOp, type UserOpGas, sendUserOp, sessionAccountAbi, userOpHash, waitUserOp } from "../src/userop";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const OUT_JSON = join(ROOT, "docs/onchain-proofs.json");
@@ -389,9 +389,9 @@ async function phaseUserOp() {
     ({ abi: qagentVaultAbi, functionName: "pay", args: [payee, name, amount, invoiceRefHash(ref)] }) as const;
   const { encodeFunctionData } = await import("viem");
 
-  async function run(payee: Address, amount: bigint) {
+  async function run(payee: Address, amount: bigint, gas?: UserOpGas) {
     const data = encodeFunctionData(inner(payee, amount, fresh("UOP")));
-    const op = await prepareUserOp(pub as never, { account: ACCOUNT, vault: VAULT, inner: data, bundlerUrl: BUNDLER });
+    const op = await prepareUserOp(pub as never, { account: ACCOUNT, vault: VAULT, inner: data, bundlerUrl: BUNDLER, gas });
     op.signature = await agent.signMessage({ message: { raw: userOpHash(op, aevumTestnet.id) } });
     const opHash = await sendUserOp(BUNDLER, op);
     const out = await waitUserOp(BUNDLER, opHash, { timeoutMs: 120_000 });
@@ -399,14 +399,22 @@ async function phaseUserOp() {
   }
 
   console.log(`UserOperations from ${ACCOUNT} via ${BUNDLER} (EntryPoint ${ENTRY_POINT_07})\n`);
-  const paid = await run(SUPPLIER, u("0.05"));
-  if (!paid.success) throw new Error(`UserOperation failed: ${paid.reason}`);
-  keep(record.successes, { label: `ERC-4337: the agent's session key paid 0.05 tUSD8 through its smart account via QDay's bundler (UserOp ${paid.opHash.slice(0, 10)}…)`, tx_hash: paid.transactionHash }, "label");
-  save();
-  console.log(`  ✓ ok       UserOperation pay 0.05`.padEnd(92) + explorer(paid.transactionHash));
+  const done = record.successes.find((s) => s.label.startsWith("ERC-4337:"));
+  if (done) {
+    console.log(`  · UserOperation pay already on record`.padEnd(92) + explorer(done.tx_hash));
+  } else {
+    const paid = await run(SUPPLIER, u("0.05"));
+    if (!paid.success) throw new Error(`UserOperation failed: ${paid.reason}`);
+    keep(record.successes, { label: `ERC-4337: the agent's session key paid 0.05 tUSD8 through its smart account via QDay's bundler (UserOp ${paid.opHash.slice(0, 10)}…)`, tx_hash: paid.transactionHash }, "label");
+    save();
+    console.log(`  ✓ ok       UserOperation pay 0.05`.padEnd(92) + explorer(paid.transactionHash));
+  }
 
-  // In scope for the session key, so the bundler includes it, but the vault refuses: the op is mined, failed.
-  const bad = await run(ATTACKER, u("0.05"));
+  // In scope for the session key, so the account validates it, but the vault refuses. The bundler's estimate
+  // would run the call and refuse it, so gas comes from a genuine op's estimate: the op is mined, and fails.
+  const good = await prepareUserOp(pub as never, { account: ACCOUNT, vault: VAULT, inner: encodeFunctionData(inner(SUPPLIER, u("0.05"), fresh("UOP"))), bundlerUrl: BUNDLER });
+  const gas = { callGasLimit: BigInt(good.callGasLimit), verificationGasLimit: BigInt(good.verificationGasLimit), preVerificationGas: BigInt(good.preVerificationGas) };
+  const bad = await run(ATTACKER, u("0.05"), gas);
   if (bad.success) throw new Error("the vault paid the attacker?!");
   keep(record.attempts, { attack: "ERC-4337: session key's UserOperation pays the attacker's wallet (mined, UserOperationEvent success=false)", refusedWith: "UnknownPayee", tx_hash: bad.transactionHash, group: "userop" }, "attack");
   save();

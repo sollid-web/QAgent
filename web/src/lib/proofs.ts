@@ -3,6 +3,8 @@
  * Safe to import from server and client components (no hooks, no browser APIs).
  */
 
+import { ONCHAIN_PROOFS } from "@aevum-kit/aevum";
+
 /** The agent's GET /api/evidence (agent/src/index.ts). Every field optional where the agent can fail to fill it. */
 export type Evidence = {
   generatedAt: string;
@@ -21,7 +23,7 @@ export type Evidence = {
   managedLines: { merchant: string; label: string | null; target: string; active: number }[];
   voucherRedemptions: { tx_hash: string; merchant: string; line_id: number; amount: string; ts: number }[];
   log: { ts: number; kind: string; title: string; detail: string | null; tx_hash: string | null }[];
-  /** Filled by scripts/benchmark-proofs.ts once it has run against the live vault. */
+  /** Filled from docs/onchain-proofs.json (agent/scripts/onchain-proofs.ts) by the agent. */
   redTeam?: RedTeamRun;
 };
 
@@ -55,5 +57,8 @@ export const CURATED_PROOFS: { kind: "voucher" | "payment"; label: string; tx: `
 /** The 2026-12-05 run of `pnpm attack` (docs/REDTEAM.md): the live AI reader, then the live vault's check(). */
 export const AI_REDTEAM = { date: "2026-12-05", attacks: 18, fooled: 9, flagged: 13, refused: 9, attackerPaid: 0, genuine: 2 };
 
-/** Reverted attack transactions from scripts/benchmark-proofs.ts, used when the agent's evidence doesn't carry them. */
-export const REVERTED_ATTACKS: RedTeamAttempt[] = [];
+/**
+ * Reverted attack transactions from agent/scripts/onchain-proofs.ts (docs/onchain-proofs.json), used when the
+ * agent's evidence doesn't carry them. Each is a mined transaction with status 0 on Aevum testnet.
+ */
+export const REVERTED_ATTACKS: RedTeamAttempt[] = ONCHAIN_PROOFS.attempts.map(({ attack, refusedWith, tx_hash }) => ({ attack, refusedWith, tx_hash }));

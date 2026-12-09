@@ -47,6 +47,8 @@ export interface Env {
   ALLOWED_ORIGIN?: string;
   /** "direct" (default): the agent's EOA sends vault.pay. "userop": via SMART_ACCOUNT and the bundler. */
   EXECUTION_MODE?: string;
+  /** Same switch as EXECUTION_MODE=userop: "true" routes vault.pay through the bundler. Default false. */
+  USE_BUNDLER?: string;
   /** QAgentSessionAccount the agent pays through in userop mode (allowed as an agent on the vault). */
   SMART_ACCOUNT?: string;
   BUNDLER_URL?: string;
@@ -132,9 +134,10 @@ export function runTick(env: Env, source: string) {
   );
 }
 
-/** How agent payments reach the vault. userop needs SMART_ACCOUNT; anything else means direct. */
+/** How agent payments reach the vault. userop (USE_BUNDLER=true) needs SMART_ACCOUNT; anything else means direct. */
 function execution(env: Env) {
-  const wantUserOp = env.EXECUTION_MODE?.trim() === "userop" && Boolean(env.SMART_ACCOUNT && isAddress(env.SMART_ACCOUNT));
+  const flag = env.EXECUTION_MODE?.trim() === "userop" || env.USE_BUNDLER?.trim().toLowerCase() === "true";
+  const wantUserOp = flag && Boolean(env.SMART_ACCOUNT && isAddress(env.SMART_ACCOUNT));
   return {
     mode: wantUserOp ? ("userop" as const) : ("direct" as const),
     smartAccount: env.SMART_ACCOUNT ?? null,

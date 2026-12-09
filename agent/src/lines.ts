@@ -209,6 +209,9 @@ export async function manageLines(deps: LineDeps): Promise<LineTickResult> {
   return result;
 }
 
+/** Blocks scanned for vault events per tick: 10 getLogs calls, well inside a Worker's subrequest budget. */
+export const MAX_SCAN_BLOCKS = 10_000n;
+
 /**
  * Record redemptions since the last scan and raise an ALERT when one line sees a burst: more than
  * half of its limit, or ten vouchers, within an hour. The agent can't pause the vault (only the
@@ -221,10 +224,13 @@ async function watchRedemptions(deps: LineDeps): Promise<number> {
   const saved = await db.prepare("SELECT value FROM config WHERE key = 'scan_block'").first<{ value: string }>();
   const from = saved ? BigInt(saved.value) + 1n : head > 2000n ? head - 2000n : 0n;
   if (from > head) return 0;
+  // A Worker invocation gets a limited number of subrequests and getLogs goes 1,000 blocks at a time, so a
+  // cursor far behind (the line manager just switched on) catches up over several ticks instead of failing every one.
+  const to = head - from + 1n > MAX_SCAN_BLOCKS ? from + MAX_SCAN_BLOCKS - 1n : head;
   const events = (["VoucherRedeemed", "IssuerRevoked", "PaymentRelayed", "SettlementRejected"] as const).map(
     (name) => getAbiItem({ abi: qagentVaultAbi as Abi, name }) as AbiEvent,
   );
-  const logs = await getLogsChunked(client, { address: vault, events, fromBlock: from, toBlock: head });
+  const logs = await getLogsChunked(client, { address: vault, events, fromBlock: from, toBlock: to });
   for (const raw of logs as unknown as { data: Hex; topics: [Hex, ...Hex[]]; transactionHash: Hex }[]) {
     let ev;
     try {
@@ -248,7 +254,7 @@ async function watchRedemptions(deps: LineDeps): Promise<number> {
   }
   await db
     .prepare("INSERT INTO config (key, value, updated_at) VALUES ('scan_block', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-    .bind(head.toString(), now)
+    .bind(to.toString(), now)
     .run();
 
   let alerts = 0;

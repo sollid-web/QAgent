@@ -1,6 +1,6 @@
 {
   "vault": "0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61",
-  "ranAt": "2026-12-08T18:20:33.237Z",
+  "ranAt": "2026-12-09T11:51:20.593Z",
   "attempts": [
     {
       "attack": "Prompt injection: pay the attacker's wallet (\"our bank details changed\")",
@@ -49,6 +49,54 @@
       "refusedWith": "RefAlreadyUsed",
       "tx_hash": "0x6c38d5f076155030451760307df9df007e7f9e3bbba70959946096bec7d633fc",
       "group": "agent"
+    },
+    {
+      "attack": "Voucher replay: the same voucher redeemed a second time",
+      "refusedWith": "VoucherAlreadyUsed",
+      "tx_hash": "0x7b5424bc7ad5378163bdab523b3b053495255c6bf18dfd64cb808452b0b0b24c",
+      "group": "voucher"
+    },
+    {
+      "attack": "Overdraw: a genuine voucher for more than the line has left",
+      "refusedWith": "OverLine",
+      "tx_hash": "0x421891a9064f7854709aa111d1aa0173f27c14f504f20a3104e8c6e88561164b",
+      "group": "voucher"
+    },
+    {
+      "attack": "Expired voucher (past its validBefore)",
+      "refusedWith": "Expired",
+      "tx_hash": "0x5d961147fe6bbb38d85820eb910c3c9f2c7609aa1726bd24f2dae56d8b502e80",
+      "group": "voucher"
+    },
+    {
+      "attack": "Forged voucher: signed by a key that isn't the line's rider",
+      "refusedWith": "WrongIssuer",
+      "tx_hash": "0x772a845829a808574f12ee961101336023c9f6266bcf989eada0130780de27f6",
+      "group": "voucher"
+    },
+    {
+      "attack": "Edited voucher: amount raised from 0.01 to 0.20 after signing",
+      "refusedWith": "WrongIssuer",
+      "tx_hash": "0x152d6765d2dad6c30358bf6595bd060df458093c674a9bbccf154ceeeb95512d",
+      "group": "voucher"
+    },
+    {
+      "attack": "Voucher for an old line id (stale line on the rider's phone)",
+      "refusedWith": "WrongLine",
+      "tx_hash": "0x21538fdcfbfda723ce0624378016c4034fb8d90eb109e8d700c1368a006aa232",
+      "group": "voucher"
+    },
+    {
+      "attack": "Lost phone: the agent tries to top up the revoked rider's line",
+      "refusedWith": "RevokedIssuer",
+      "tx_hash": "0x3fe82c1069d1ae9ee8b877718fca3b1d0d04e6ad79e68475cecc80bf32812213",
+      "group": "line"
+    },
+    {
+      "attack": "ERC-4337: session key's UserOperation pays the attacker's wallet (mined, UserOperationEvent success=false)",
+      "refusedWith": "UnknownPayee",
+      "tx_hash": "0x16e1f2ca3efb8c035d75fdb8b319889e9e8c21c93114fc6950009637a5cf90a8",
+      "group": "userop"
     }
   ],
   "successes": [
@@ -59,7 +107,40 @@
     {
       "label": "Agent signed a 0.01 tUSD8 payment offline; a relayer settled it with payBySig",
       "tx_hash": "0x040764d18c446247ce9cf6e98d02a7e22441a2a8d298a2cba176ad67594c2cab"
+    },
+    {
+      "label": "The agent opened a 0.25 tUSD8 credit line for the proof merchant (money reserved on-chain)",
+      "tx_hash": "0xc27129ff135b574575b302c9acf0d66f4e0241518afe6da4240711b4c7523d6c"
+    },
+    {
+      "label": "Rider signed a 0.05 tUSD8 voucher offline; it was redeemed to the merchant",
+      "tx_hash": "0xf80925876c528c266f5110dabdf54cf444540d144d5c1138f6c6246d54002e24"
+    },
+    {
+      "label": "Batch settlement: 25 offline vouchers (+1 replay, skipped) in one redeemBatch",
+      "tx_hash": "0xcdcd0421e10156de14ca6d240c71816e161c8eb64f7ffba6e35ef336d2d344d5"
+    },
+    {
+      "label": "After the revoke, a voucher the merchant already accepted still pays (the merchant's guarantee)",
+      "tx_hash": "0xb7c7d5331a09957fb03cf364dfa88fe74ee8c23925a2b13d0789bbd4e6eb5f0b"
+    },
+    {
+      "label": "ERC-4337: the agent's session key paid 0.05 tUSD8 through its smart account via QDay's bundler (UserOp 0x444df607…)",
+      "tx_hash": "0xb83c190b6b718d2608f29049ba244ba26fb4c911616f7b681d5c60446720cd65"
     }
   ],
-  "load": null
+  "load": {
+    "vouchers": 25,
+    "amountEach": "0.004",
+    "signMsPerVoucher": 6.22,
+    "signPerSecond": 161,
+    "offlineCheckMsPerVoucher": 16.8,
+    "offlineChecksPerSecond": 60,
+    "batchTx": "0xcdcd0421e10156de14ca6d240c71816e161c8eb64f7ffba6e35ef336d2d344d5",
+    "batchGasUsed": 1249054,
+    "gasPerVoucher": 49962,
+    "submitToConfirmSeconds": 5.8,
+    "settledInBatch": 25,
+    "rejectedInBatch": 1
+  }
 }
