@@ -2,6 +2,7 @@
 
 import { txUrl } from "@aevum-kit/aevum";
 import { useQuery } from "@tanstack/react-query";
+import { ErrorNote } from "@/components/ErrorNote";
 import Link from "next/link";
 import { agentUrl, repoUrl } from "@/lib/env";
 import { short } from "@/lib/order";
@@ -127,7 +128,9 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
           </>
         )}
       </p>
-      {!e && q.isError && <p className="err">Couldn&apos;t reach the agent&apos;s evidence right now.</p>}
+      {!e && q.isError && (
+        <ErrorNote error="The agent isn't answering right now, so its live numbers can't be shown. Every transaction above still opens on the explorer. Refresh in a minute." />
+      )}
     </section>
   );
 }

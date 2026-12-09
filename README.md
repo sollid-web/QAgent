@@ -8,7 +8,7 @@
 
 **Try it, no wallet needed:** https://qagent-testnet.vercel.app/try · **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence · **Security:** [SECURITY.md](SECURITY.md)
 
-Built for Aevum Builder Challenge #1 · Tracks: Native AI Assistants · Confirmation of Payee · Decentralized Payments
+Built for Aevum Builder Challenge #1 · Tracks: **Decentralized Payments** (offline merchant payments on reserved credit) · Native AI Assistants · Confirmation of Payee
 
 ## On-chain proof: 16 attacks refused by the live vault
 
@@ -94,7 +94,7 @@ invoice text ──► AI reader ──► invoice queue (D1)
 
 ```bash
 cd agent
-pnpm test        # 51 tests, including full runs against a local chain
+pnpm test        # 70 tests, including full runs against a local chain
 ```
 
 Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file (`wrangler secret bulk` takes them all from one JSON file), then `pnpm deploy:signer` and `pnpm deploy:agent`. The daemon reaches the signer through a service binding, so the signer has no public URL.

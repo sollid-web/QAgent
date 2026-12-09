@@ -4,7 +4,7 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 
 **In one line:** an AI agent that pays a business's suppliers in tUSD8 without being able to pay the wrong person, and offline vouchers that merchants can accept with no connection and are **guaranteed** to be paid.
 
-**Tracks:** Native AI Assistants · Confirmation of Payee · Invoice Payments · Decentralized Payments
+**Tracks:** **Decentralized Payments** (offline merchant payments backed by reserved credit) · Native AI Assistants · Confirmation of Payee · Invoice Payments
 
 | | |
 |---|---|
@@ -48,7 +48,7 @@ Simulating a refusal proves little, so these attacks were **broadcast** to vault
 | Edited voucher: amount raised from 0.01 to 0.20 after signing | `WrongIssuer` | [`0x152d6765…`](https://explorer-test.qday.info/tx/0x152d6765d2dad6c30358bf6595bd060df458093c674a9bbccf154ceeeb95512d) |
 | Voucher for an old line id (stale line on the rider's phone) | `WrongLine` | [`0x21538fdc…`](https://explorer-test.qday.info/tx/0x21538fdcfbfda723ce0624378016c4034fb8d90eb109e8d700c1368a006aa232) |
 | **Lost phone (`revokeIssuer`)** | | |
-| Lost phone: the agent tries to top up the revoked rider's line | `RevokedIssuer` | [`0x3fe82c10…`](https://explorer-test.qday.info/tx/0x3fe82c1069d1ae9ee8b877718fca3b1d0d04e6ad79e68475cecc80bf32812213) |
+| Lost phone, step 1: the owner revokes the rider's key with `revokeIssuer` ([`0x5990107a…`](https://explorer-test.qday.info/tx/0x5990107a6fcda30fdbbe9d2075020a7e0296180d475b94b8c151eeb966d7fbd4), status 1). Step 2: the agent tries to top up that rider's line | `RevokedIssuer` | [`0x3fe82c10…`](https://explorer-test.qday.info/tx/0x3fe82c1069d1ae9ee8b877718fca3b1d0d04e6ad79e68475cecc80bf32812213) |
 | **ERC-4337 UserOperation via QDay's bundler** | | |
 | ERC-4337: session key's UserOperation pays the attacker's wallet (mined, UserOperationEvent success=false) | `UnknownPayee` | [`0x16e1f2ca…`](https://explorer-test.qday.info/tx/0x16e1f2ca3efb8c035d75fdb8b319889e9e8c21c93114fc6950009637a5cf90a8) |
 
@@ -72,7 +72,7 @@ Batch settlement load test: 25 offline vouchers settled in one `redeemBatch` (49
 
 | | |
 |---|---|
-| Smart account | [`0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2`](https://explorer-test.qday.info/address/0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2) |
+| Smart account | [`0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2`](https://explorer-test.qday.info/address/0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2#code), **source verified on the explorer** |
 | UserOperation that paid the supplier (success) | [`0xb83c190b…`](https://explorer-test.qday.info/tx/0xb83c190b6b718d2608f29049ba244ba26fb4c911616f7b681d5c60446720cd65) |
 | UserOperation paying the attacker: in the session's scope, refused by the vault on-chain | [`0x16e1f2ca…`](https://explorer-test.qday.info/tx/0x16e1f2ca3efb8c035d75fdb8b319889e9e8c21c93114fc6950009637a5cf90a8) |
 | UserOperation over the session cap (1.50 > 1.00) | rejected by the bundler at validation (`Invalid account signature`), never on-chain |
@@ -120,7 +120,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 
 ## Technical quality and platform integration (15)
 
-- **Tests:** 58 vault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 51 agent tests including full runs against a local chain with the real contract. [Testing](SECURITY.md#testing)
+- **Tests:** 58 vault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 70 agent tests including full runs against a local chain with the real contract; 121 Foundry tests in all, including `QAgentSessionAccount`. [Testing](SECURITY.md#testing)
 - **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
 - **Every line is open source.** Contracts, agent, signer, web app and scripts are all in this repository, with no prebuilt binaries.
 - **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.
