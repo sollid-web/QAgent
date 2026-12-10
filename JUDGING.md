@@ -22,7 +22,7 @@ Every score claim below points to source, tests or a transaction the judge can o
 | Vault on Aevum testnet | v4, **source verified on the explorer**: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · history: v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
-Before judging, run `./scripts/judge-preflight.sh`. It is read-only, needs no wallet or admin token, and exits nonzero if it finds an unhealthy heartbeat, stale unapproved invoice, missing vault state, or unverifiable explorer proof. Resolve any flagged invoice in the owner dashboard.
+Before judging, run `./scripts/judge-preflight.sh`. It is read-only and needs no wallet. Invoice APR-1796825928 is supposed to stay awaiting approval: 1.20 tUSD8 is above the threshold, so the vault held it as request #0 and no money moved. It lapses on 16 Dec 2026. Only owner `0x4693b78c301c4709432e4F43BCd4d034E7aB4152` can reject it sooner, from [/dashboard](https://qagent-testnet.vercel.app/dashboard).
 
 ### 60-second judge walkthrough
 

@@ -119,22 +119,22 @@ try:
         counts[status] = counts.get(status, 0) + 1
         updated = int(row.get("updated_at") or row.get("created_at") or now)
         age = max(0, now - updated)
-        if status in pending and age >= threshold:
+        if status in pending and age >= threshold and row.get("ref") != target:
             stale.append((row.get("ref", "(no ref)"), status, age))
     print(f"      queue: {counts or 'empty'}")
     target_rows = [r for r in rows if r.get("ref") == target and r.get("status") in pending]
     for row in target_rows:
         updated = int(row.get("updated_at") or row.get("created_at") or now)
         age = max(0, now - updated)
-        print(f"      target {target}: {row.get('status')} · {age}s old")
+        print(f"      held on purpose: {target} · {row.get('status')} · {age}s old · request #0, no money moved, lapses after 7 days")
     for ref, status, age in stale:
         print(f"      STALE pending invoice: {ref} · {status} · {age}s old")
     if stale:
         print("      Clear or resolve these in the owner dashboard before judging.")
         raise SystemExit(1)
-    if target_rows:
-        print(f"      target {target} is still pending but younger than the stale threshold")
-    print(f"      no pending invoices older than {threshold}s")
+    if not target_rows:
+        print(f"      {target} is not waiting on the owner")
+    print("      no unexpected pending invoices")
 except (OSError, ValueError, TypeError) as error:
     print(f"      invalid /api/invoices response: {error}")
     raise SystemExit(1)
