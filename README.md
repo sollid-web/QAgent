@@ -8,7 +8,7 @@
 
 **Try it, no wallet needed:** https://qagent-testnet.vercel.app/try · **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence · **Security:** [SECURITY.md](SECURITY.md)
 
-**Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v4 [`0xE4880562…2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), source verified.
+**Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v5 [`0x73B544DB…4945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code).
 
 > **Honest post-quantum status:** ML-DSA-65 signing is implemented but opt-in; the public Worker has not configured a signing seed, so its live evidence endpoint does not claim a verified seal. QDay-native ML-DSA-87 identity and anchoring are also unavailable until the network precompiles are active. See [PQ audit receipt setup and status](docs/PQ-AUDIT-RECEIPTS.md).
 
@@ -20,7 +20,7 @@
 | **Prompt-Injection Defense** | Often relies on the model or off-chain spend policy to choose the payee | The AI can be fooled; the signer is constrained and the vault checks payee, name, caps, approvals and pause state on-chain |
 | **Key Isolation** | Agent/backend key may control the wallet directly | Separate daemon and signer Workers; the signer is limited to vault calls and the vault holds the funds |
 | **Confirmation of Payee** | Not necessarily enforced by the settlement contract | The vault checks the registered payee address and name hash on-chain |
-| **Verification Coverage** | Often demo-only or assertion-based | 87 QAgentVault tests, 6 invariants, documented 100% QAgentVault branch coverage, 135 Foundry tests in the repo, 78 agent tests, and 16 live on-chain refusal proofs (15 reverted transactions + 1 failed UserOperation event) |
+| **Verification Coverage** | Often demo-only or assertion-based | 92 QAgentVault tests, 6 invariants, documented 100% QAgentVault branch coverage, 135 Foundry tests in the repo, 78 agent tests, and 16 live on-chain refusal proofs (15 reverted transactions + 1 failed UserOperation event) |
 
 ## 60-Second Judge Walkthrough
 
@@ -164,11 +164,12 @@ forge test --match-contract QAgentVault -vv     # unit, edge and invariant tests
 forge coverage --ir-minimum --report summary    # 100% branches on QAgentVault
 ```
 
-87 QAgentVault tests (unit, edge, passkey and offline) with **100% branch coverage** of `QAgentVault`, plus 6 invariants checked over 128,000 random calls each (reserved money is always backed and never spent or withdrawn, vouchers never overpay a line, the agent stays within its daily cap and reserve budget, an attacker never gains funds or a role). 135 Foundry tests in the repo, including the session account, checkout and ML-DSA verifier. Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
+92 QAgentVault tests (unit, edge, passkey and offline) with **100% branch coverage** of `QAgentVault`, plus 6 invariants checked over 128,000 random calls each (reserved money is always backed and never spent or withdrawn, vouchers never overpay a line, the agent stays within its daily cap and reserve budget, an attacker never gains funds or a role). 135 Foundry tests in the repo, including the session account, checkout and ML-DSA verifier. Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
 
 | Contract | Address on Aevum testnet |
 |---|---|
-| QAgentVault v4 (live) | [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), source verified (deploy tx [`0x2c89…51d8`](https://explorer-test.qday.info/tx/0x2c89f08fb1d0bed2d8784c421245694779ba17a4b4a263d53d55aeaa50a751d8), block 5204049): passkey riders, EIP-3009 voucher windows, `payBySig`, batch settlement, `revokeIssuer` |
+| QAgentVault v5 (live) | [`0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code) (deploy tx [`0xd0c6…5d3e`](https://explorer-test.qday.info/tx/0xd0c68563e5421409ad7ff30f5c495dadccb06b456a86379212c1f13cbde05d3e), block 5361632): everything in v4, plus passkey vouchers bound to this site, and owner approvals that recheck the payee name and the per-payment cap |
+| QAgentVault v4 (earlier) | [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), source verified (deploy tx [`0x2c89…51d8`](https://explorer-test.qday.info/tx/0x2c89f08fb1d0bed2d8784c421245694779ba17a4b4a263d53d55aeaa50a751d8), block 5204049): passkey riders, EIP-3009 voucher windows, `payBySig`, batch settlement, `revokeIssuer` |
 | QAgentVault v3 (earlier) | [`0xd3938c885348759723e5a8fa032c1ce4800c4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (block 4817433, passkey riders) |
 | QAgentVault v2 (earlier) | [`0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) (deploy tx [`0xd12e…f09d`](https://explorer-test.qday.info/tx/0xd12e73a2d06b0c9b3d80541493899762724146316de872c4b16a24acbb60f09d), block 4641232) |
 | tUSD8 | `0x456569838f1d43009A91ebA4263147Afd7233483` |

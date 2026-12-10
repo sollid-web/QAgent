@@ -88,7 +88,7 @@ export const agentUrl = (process.env.NEXT_PUBLIC_AGENT_URL?.trim() || "").replac
 
 /**
  * The "Try it" page's demo supplier: a payee registered on the vault, under this exact name, and
- * an invoice reference the v4 vault has already paid. MNP-001 was paid on v2, so check() would allow it again.
+ * an invoice reference the live vault has already paid. MNP-001 was paid on v2, so check() would allow it again.
  */
 export const demo = {
   payee: address(process.env.NEXT_PUBLIC_DEMO_PAYEE) ?? ("0xbcf438F0b8b6158A4F5eAc90D47edFf086E879c5" as Address),

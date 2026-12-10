@@ -8,7 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 RPC_URL="${RPC_URL:-https://rpc-test.qday.info}"
-VAULT_ADDRESS="${VAULT_ADDRESS:-0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61}"
+VAULT_ADDRESS="${VAULT_ADDRESS:-$(sed -nE 's/^export const LIVE_VAULT: Address = "(0x[0-9a-fA-F]{40})";/\1/p' packages/aevum/src/live.ts)}"
 AGENT_URL="${AGENT_URL:-https://qagent.sollid.workers.dev}"
 EXPLORER_API_BASE="${EXPLORER_API_BASE:-https://explorer-test.qday.info/api/v2/transactions}"
 STALE_AFTER_SECONDS="${STALE_AFTER_SECONDS:-3600}"
@@ -39,7 +39,7 @@ else
 fi
 
 if code="$(cast code "$VAULT_ADDRESS" --rpc-url "$RPC_URL" 2>/dev/null)" && [ -n "$code" ] && [ "$code" != "0x" ]; then
-  pass "v4 vault has deployed bytecode at $VAULT_ADDRESS (${#code} hex characters)"
+  pass "live vault has deployed bytecode at $VAULT_ADDRESS (${#code} hex characters)"
   if token="$(cast call "$VAULT_ADDRESS" 'token()(address)' --rpc-url "$RPC_URL" 2>/dev/null)"; then
     token="${token%% *}"
     if balance="$(cast call "$token" 'balanceOf(address)(uint256)' "$VAULT_ADDRESS" --rpc-url "$RPC_URL" 2>/dev/null)" &&
@@ -68,7 +68,7 @@ PY
     fail "could not read the vault's token address"
   fi
 else
-  fail "v4 vault bytecode is missing or RPC read failed at $VAULT_ADDRESS"
+  fail "live vault bytecode is missing or RPC read failed at $VAULT_ADDRESS"
 fi
 
 printf '\n2. Agent heartbeat and invoice queue\n'
@@ -149,7 +149,7 @@ else
 fi
 
 printf '\n3. Explorer proof transactions\n'
-if python3 - "$ROOT/docs/onchain-proofs.json" "$EXPLORER_API_BASE" <<'PY'
+if python3 - "$ROOT/docs/onchain-proofs.json" "$EXPLORER_API_BASE" "$VAULT_ADDRESS" <<'PY'
 import concurrent.futures
 import json
 import sys
@@ -164,6 +164,10 @@ except (OSError, KeyError, ValueError, TypeError) as error:
     print(f"      could not load proof list: {error}")
     raise SystemExit(1)
 
+vault = json.load(open(proof_file, encoding="utf-8")).get("vault", "")
+if vault.lower() != sys.argv[3].lower():
+    print(f"      the proofs are for {vault}, but the live vault is {sys.argv[3]}: run them again")
+    raise SystemExit(1)
 if len(attempts) != 16 or len({a.get("tx_hash", "").lower() for a in attempts}) != 16:
     print(f"      expected 16 unique revert proofs, found {len(attempts)}")
     raise SystemExit(1)

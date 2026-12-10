@@ -4,6 +4,7 @@
 import {
   checkVoucherOffline,
   encodeVoucher,
+  LIVE_VAULT,
   qagentVaultAbi,
   redeemArgs,
   signVoucher,
@@ -16,7 +17,7 @@ import {
   type Voucher,
 } from "@aevum-kit/aevum";
 import { useMemo, useState } from "react";
-import { BaseError, ContractFunctionRevertedError, getAddress, zeroAddress, type Address, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, zeroAddress, type Address, type Hex } from "viem";
 import { Lifecycle } from "@/components/Lifecycle";
 import { PayloadInspector } from "@/components/PayloadInspector";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -38,8 +39,6 @@ type Sample = {
   digest: { local: Hex; onchain: Hex } | null | { error: string };
   dryRun: { answer: string } | null;
 };
-
-const LIVE_VAULT = getAddress("0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61");
 
 export function VoucherSandbox() {
   const { net } = useNetwork();

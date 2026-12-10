@@ -5,7 +5,7 @@
 #
 # Reads ~/.qagent.env (or $QAGENT_ENV): V, RPC, ACCOUNT (owner keystore), RIDER (passkey from /rider),
 # MERCHANT, AGENT_URL. Then, on the vault:
-#   1. line limits for the agent (setLinePolicy), your passkey rider and merchant approved again (v4 is new),
+#   1. line limits for the agent (setLinePolicy), your passkey rider and merchant approved on this vault,
 #   2. the throwaway proof rider and merchant approved (keys in ~/.qagent-proof-keys.json),
 #   3. the agent's smart account allowed as an agent (setAgent),
 #   4. the agent opens a voucher line for the proof merchant (agent/scripts/onchain-proofs.ts open-line),
@@ -22,7 +22,16 @@ source "$ENV_FILE"
 for v in V RPC ACCOUNT RIDER MERCHANT AGENT_URL; do
   [ -n "${!v:-}" ] || { echo "$v is not set in $ENV_FILE"; exit 1; }
 done
-SMART_ACCOUNT="${SMART_ACCOUNT:-0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2}"
+LIVE=packages/aevum/src/live.ts
+read_live() { sed -nE "s/^export const $1: Address = \"(0x[0-9a-fA-F]{40})\";/\1/p" "$LIVE"; }
+SMART_ACCOUNT="$(read_live LIVE_SESSION_ACCOUNT)"
+export SMART_ACCOUNT
+# The proof script below must use this same vault.
+export VAULT_ADDRESS="$V"
+live_vault="$(read_live LIVE_VAULT)"
+[ "${live_vault,,}" = "${V,,}" ] || { echo "$ENV_FILE has vault $V but $LIVE has $live_vault. Finish scripts/upgrade-vault.sh first."; exit 1; }
+tied="$(cast call "$SMART_ACCOUNT" "vault()(address)" --rpc-url "$RPC")"
+[ "${tied,,}" = "${V,,}" ] || { echo "Smart account $SMART_ACCOUNT belongs to vault $tied. Run ./scripts/deploy-session-account.sh first."; exit 1; }
 MAX_PER_LINE="${MAX_PER_LINE:-1000000}"; MAX_AGENT_RESERVED="${MAX_AGENT_RESERVED:-1500000}"; MAX_DURATION="${MAX_DURATION:-259200}"
 
 KEYSTORE="${FOUNDRY_KEYSTORES:-$HOME/.foundry/keystores}/$ACCOUNT"
@@ -65,7 +74,7 @@ if [[ "$RIDER" =~ ^0x[0-9a-fA-F]{128}$ ]]; then
   R="${RIDER,,}"; PK_X="0x${R:2:64}"; PK_Y="0x${R:66:64}"
   RIDER="$(call "passkeyAddress(bytes32,bytes32)(address)" "$PK_X" "$PK_Y")"
   if [ "$(call "passkeys(address)(bytes32,bytes32)" "$RIDER" | head -1)" = "$PK_X" ]; then echo "  · passkey already registered"; else
-    send "your passkey registered on v4 ($RIDER)" "registerPasskey(bytes32,bytes32)" "$PK_X" "$PK_Y"
+    send "your passkey registered on this vault ($RIDER)" "registerPasskey(bytes32,bytes32)" "$PK_X" "$PK_Y"
   fi
 fi
 approve Merchant "$MERCHANT" "your merchant"
@@ -101,4 +110,4 @@ if [ -z "$ADMIN_TOKEN" ]; then echo "  · skipped (no ADMIN_TOKEN); run scripts/
 fi
 unset ADMIN_TOKEN
 echo
-echo "Done. Next (no password needed): cd agent && pnpm proofs vouchers && pnpm proofs revoked && pnpm proofs userop"
+echo "Done. Next (no password needed): cd agent && pnpm proofs agent && pnpm proofs vouchers && pnpm proofs revoked && pnpm proofs userop"

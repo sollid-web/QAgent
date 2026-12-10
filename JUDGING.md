@@ -19,10 +19,10 @@ Every score claim below points to source, tests or a transaction the judge can o
 | Agent evidence | https://qagent-testnet.vercel.app/evidence (raw JSON: https://qagent.sollid.workers.dev/api/evidence) |
 | Proof scorecard | On [Home](https://qagent-testnet.vercel.app) and [/try](https://qagent-testnet.vercel.app/try), rendered on the server from the evidence bundle: agent payments, redeemed offline vouchers and red-team results, each with its explorer link, on first paint |
 | Demo video | _added at submission_ |
-| Vault on Aevum testnet | v4, **source verified on the explorer**: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · history: v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
+| Vault on Aevum testnet | v5: [`0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code), block 5361632 · history: v4, source verified: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
 
-Before judging, run `./scripts/judge-preflight.sh`. It is read-only and needs no wallet. Invoice APR-1796825928 is supposed to stay awaiting approval: 1.20 tUSD8 is above the threshold, so the vault held it as request #0 and no money moved. It lapses on 16 Dec 2026. Only owner `0x4693b78c301c4709432e4F43BCd4d034E7aB4152` can reject it sooner, from [/dashboard](https://qagent-testnet.vercel.app/dashboard).
+Before judging, run `./scripts/judge-preflight.sh`. It is read-only and needs no wallet. Invoice APR-1796825928 shows the approval rule on v4: 1.20 tUSD8 is above the 1.00 threshold, so the vault held it as request #0 until the owner approved it on 10 Dec 2026.
 
 ### 60-second judge walkthrough
 
@@ -140,7 +140,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 
 ## Technical quality and platform integration (15)
 
-- **Tests:** 87 QAgentVault tests (unit, edge, passkey, offline) with **100% branch coverage**; 6 invariants over 128,000 random calls each; 78 agent tests including local-chain runs; 132 local Foundry tests in all, including the session account, checkout and PQ verifier, plus 3 Aevum fork tests. [Testing](SECURITY.md#testing)
+- **Tests:** 92 QAgentVault tests (unit, edge, passkey, offline) with **100% branch coverage**; 6 invariants over 128,000 random calls each; 78 agent tests including local-chain runs; 132 local Foundry tests in all, including the session account, checkout and PQ verifier, plus 3 Aevum fork tests. [Testing](SECURITY.md#testing)
 - **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
 - **Every line is open source.** Contracts, agent, signer, web app and scripts are all in this repository, with no prebuilt binaries.
 - **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.

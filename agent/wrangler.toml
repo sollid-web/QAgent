@@ -13,14 +13,14 @@ preview_urls = false
 RPC_URL = "https://rpc-test.qday.info"
 CHAIN_ID = "44005"
 EXPLORER_URL = "https://explorer-test.qday.info"
-VAULT_ADDRESS = "0xe4880562f4955afb9fb963fb85a517ae2f0b3f61"
+VAULT_ADDRESS = "0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19"
 SIGNER_URL = "https://qagent-signer.sollid.workers.dev"
 AI_MODEL = ""    # empty: pick from the provider's model list
 
 [[d1_databases]]
 binding = "DB"
 database_name = "qagent"
-database_id = ""
+database_id = "b4880e1e-0464-468f-8cb8-e7782dfed99c"
 
 [triggers]
 crons = ["* * * * *"]

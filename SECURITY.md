@@ -135,7 +135,7 @@ forge coverage --ir-minimum --report summary     # 100% of branches in QAgentVau
 cd ../agent && pnpm test                         # agent, signer, voucher, keystore, line manager
 ```
 
-- **87 tests** for `QAgentVault` (`QAgentVault.t.sol`, `QAgentVault.edges.t.sol`, `QAgentVault.passkey.t.sol`, `QAgentVault.offline.t.sol`): every refusal path, with **100% branch coverage**. The passkey tests sign real P-256 WebAuthn assertions and check that a missing fingerprint, another passkey, a changed amount, a wrong challenge or assertion type, bad indexes and ECDSA signatures are all refused, and that high-s signatures are accepted. The offline file covers EIP-3009 windows, `payBySig`, `revokeIssuer` and batches.
+- **92 tests** for `QAgentVault` (`QAgentVault.t.sol`, `QAgentVault.edges.t.sol`, `QAgentVault.passkey.t.sol`, `QAgentVault.offline.t.sol`): every refusal path, with **100% branch coverage**. The passkey tests sign real P-256 WebAuthn assertions and check that a missing fingerprint, another passkey, a changed amount, a wrong challenge or assertion type, bad indexes and ECDSA signatures are all refused, and that high-s signatures are accepted. The offline file covers EIP-3009 windows, `payBySig`, `revokeIssuer` and batches.
 - **6 invariants**, each checked over 128,000 random calls from owner, agent, rider, relayer and attacker (`QAgentVault.invariant.t.sol`):
   1. reserved money is always backed by the vault's balance,
   2. the reserve bookkeeping matches the open lines exactly, and so does the agent's share,

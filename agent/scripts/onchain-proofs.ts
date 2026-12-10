@@ -43,6 +43,8 @@ import {
   aevumTestnet,
   checkVoucherOffline,
   invoiceRefHash,
+  LIVE_SESSION_ACCOUNT,
+  LIVE_VAULT,
   payeeNameHash,
   qagentVaultAbi,
   redeemArgs,
@@ -73,8 +75,8 @@ function dotenv(): Record<string, string> {
 const env = { ...dotenv(), ...process.env } as Record<string, string | undefined>;
 
 const RPC = env.RPC_URL ?? "https://rpc-test.qday.info";
-const VAULT = getAddress(env.VAULT_ADDRESS ?? "0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61");
-const ACCOUNT = getAddress(env.SMART_ACCOUNT ?? "0x789bbb3BF73aA518AD20ce3C8B724A61E49a24D2");
+const VAULT = getAddress(env.VAULT_ADDRESS ?? LIVE_VAULT);
+const ACCOUNT = getAddress(env.SMART_ACCOUNT ?? LIVE_SESSION_ACCOUNT);
 const AGENT_URL = env.AGENT_URL ?? "https://qagent.sollid.workers.dev";
 const BUNDLER = env.BUNDLER_URL ?? DEFAULT_BUNDLER_URL;
 const TOKEN = getAddress("0x456569838f1d43009A91ebA4263147Afd7233483");
@@ -382,6 +384,8 @@ async function phaseRevoked() {
 }
 
 async function phaseUserOp() {
+  const tiedTo = await pub.readContract({ address: ACCOUNT, abi: parseAbi(["function vault() view returns (address)"]), functionName: "vault" });
+  if (getAddress(tiedTo) !== VAULT) throw new Error(`Smart account ${ACCOUNT} belongs to vault ${tiedTo}. Run scripts/deploy-session-account.sh for ${VAULT}.`);
   const ok = await pub.readContract({ address: VAULT, abi: qagentVaultAbi, functionName: "isAgent", args: [ACCOUNT] });
   if (!ok) throw new Error(`setAgent(${ACCOUNT}, true) first`);
   const name = payeeNameHash(SUPPLIER_NAME);
@@ -429,6 +433,10 @@ async function phaseUserOp() {
   }
 }
 
+// The site, the docs and these proofs must all be about one vault.
+if (VAULT !== getAddress(LIVE_VAULT)) {
+  throw new Error(`VAULT_ADDRESS is ${VAULT}, but the live vault in packages/aevum/src/live.ts is ${LIVE_VAULT}. Unset VAULT_ADDRESS (also in .env), or finish scripts/upgrade-vault.sh.`);
+}
 const phase = process.argv[2];
 const phases: Record<string, () => Promise<void>> = {
   keys: async () => {

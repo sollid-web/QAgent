@@ -1,6 +1,6 @@
 "use client";
 
-import { aevumTestnet, ExtractError, invoiceRefHash, parseByRules, payeeNameHash, qagentVaultAbi, redFlags, txUrl, validate, type ExtractedInvoice } from "@aevum-kit/aevum";
+import { aevumTestnet, LIVE_VAULT, ExtractError, invoiceRefHash, parseByRules, payeeNameHash, qagentVaultAbi, redFlags, txUrl, validate, type ExtractedInvoice } from "@aevum-kit/aevum";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { CheckIcon, CrossIcon, WarnIcon } from "@/components/Icons";
@@ -174,7 +174,7 @@ type Verdict =
       proof?: (typeof REVERTED_ATTACKS)[number];
     };
 
-const ATTACK_VAULT = getAddress("0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61");
+const ATTACK_VAULT = LIVE_VAULT;
 const ATTACK_CLIENT = createPublicClient({ chain: aevumTestnet, transport: http(undefined, { timeout: 5_000, retryCount: 0 }) });
 
 function proofForPreset(key: string) {

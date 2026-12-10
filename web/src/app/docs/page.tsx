@@ -1,13 +1,12 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { TUSD8_ADDRESS } from "@aevum-kit/aevum";
+import { LIVE_VAULT as VAULT, LIVE_VAULT_BLOCK, LIVE_VAULT_VERSION, TUSD8_ADDRESS } from "@aevum-kit/aevum";
 import { GitHubIcon } from "@/components/Icons";
 import { repoUrl } from "@/lib/env";
 
 export const metadata: Metadata = { title: "Docs" };
 
 const EXPLORER = "https://explorer-test.qday.info";
-const VAULT = "0xe4880562f4955afb9fb963fb85a517ae2f0b3f61";
 const HACKATHON_URL = "https://dorahacks.io/hackathon/qday/detail";
 
 const sections = [
@@ -198,7 +197,7 @@ export default function DocsPage() {
                   <tr>
                     <th scope="row">Source</th>
                     <td>
-                      <a href={`${EXPLORER}/address/${VAULT}#code`} target="_blank" rel="noreferrer">verified on the explorer</a> · v4 (passkey riders, voucher windows, batch settlement), deployed at block 5204049
+                      <a href={`${EXPLORER}/address/${VAULT}#code`} target="_blank" rel="noreferrer">verified on the explorer</a> · v{LIVE_VAULT_VERSION} (passkey riders, voucher windows, batch settlement), deployed at block {LIVE_VAULT_BLOCK}
                     </td>
                   </tr>
                   <tr>
