@@ -20,13 +20,19 @@ contract QAgentVaultPasskeyTest is Test {
     address rider;
     uint256 constant ONE = 1e6;
     uint256 constant N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
-    bytes constant RP_HASH = hex"a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947";
+    bytes constant RP_HASH = hex"fd5d6ce0e1df3d4368f6ab1c7efc3364f2dd05c5bc5d968d63827df0d5d3fb7e";
+    string constant ORIGIN = "https://qagent-testnet.vercel.app";
+    string constant RP_ID = "qagent-testnet.vercel.app";
 
     function setUp() public {
         vm.warp(1_765_000_000);
         token = new MockUSD8();
         vault = new QAgentVault(
-            IERC20(address(token)), owner, QAgentVault.Policy(uint128(500 * ONE), uint128(300 * ONE), uint128(100 * ONE))
+            IERC20(address(token)),
+            owner,
+            QAgentVault.Policy(uint128(500 * ONE), uint128(300 * ONE), uint128(100 * ONE)),
+            ORIGIN,
+            RP_ID
         );
         token.mint(address(vault), 100 * ONE);
         (uint256 x, uint256 y) = vm.publicKeyP256(KEY);
@@ -43,15 +49,33 @@ contract QAgentVaultPasskeyTest is Test {
     }
 
     function _json(bytes32 digest) internal pure returns (string memory) {
+        return _jsonWithOrigin(digest, ORIGIN);
+    }
+
+    function _jsonWithOrigin(bytes32 digest, string memory origin) internal pure returns (string memory) {
         return string.concat(
             '{"type":"webauthn.get","challenge":"',
             Base64.encodeURL(abi.encodePacked(digest)),
-            '","origin":"https://qagent-testnet.vercel.app","crossOrigin":false}'
+            '","origin":"',
+            origin,
+            '","crossOrigin":false}'
         );
     }
 
-    function _sign(bytes32 digest, bytes1 flags, string memory json, uint256 key) internal pure returns (bytes memory) {
-        bytes memory authData = bytes.concat(RP_HASH, flags, hex"00000001");
+    function _sign(bytes32, bytes1 flags, string memory json, uint256 key)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return _signWithRpHash(flags, json, key, RP_HASH);
+    }
+
+    function _signWithRpHash(bytes1 flags, string memory json, uint256 key, bytes memory rpHash)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        bytes memory authData = bytes.concat(rpHash, flags, hex"00000001");
         bytes32 h = sha256(bytes.concat(authData, sha256(bytes(json))));
         (bytes32 r, bytes32 s) = vm.signP256(key, h);
         return abi.encode(QAgentVault.WebAuthnSig(authData, json, 23, 1, r, s));
@@ -89,7 +113,8 @@ contract QAgentVaultPasskeyTest is Test {
     function test_highSAccepted() public {
         QAgentVault.Voucher memory v = _voucher(ONE, "hs");
         bytes32 d = vault.voucherDigest(v);
-        QAgentVault.WebAuthnSig memory w = abi.decode(_sign(d, 0x05, _json(d), KEY), (QAgentVault.WebAuthnSig));
+        QAgentVault.WebAuthnSig memory w =
+            abi.decode(_sign(d, 0x05, _json(d), KEY), (QAgentVault.WebAuthnSig));
         w.s = bytes32(N - uint256(w.s));
         vault.redeem(v, abi.encode(w));
         assertEq(token.balanceOf(merchant), ONE);
@@ -127,7 +152,9 @@ contract QAgentVaultPasskeyTest is Test {
         bytes32 d = vault.voucherDigest(v);
         bytes memory otherChallenge = _sign(d, 0x05, _json(keccak256("other")), KEY);
         string memory create = string.concat(
-            '{"type":"webauthn.create","challenge":"', Base64.encodeURL(abi.encodePacked(d)), '","origin":"x"}'
+            '{"type":"webauthn.create","challenge":"',
+            Base64.encodeURL(abi.encodePacked(d)),
+            '","origin":"x"}'
         );
         bytes memory createSig = _sign(d, 0x05, create, KEY);
         vm.expectRevert(QAgentVault.BadPasskeySignature.selector);
@@ -136,15 +163,45 @@ contract QAgentVaultPasskeyTest is Test {
         vault.redeem(v, createSig);
     }
 
-    function test_badIndexesAndShortDataRefused() public {
+    function test_badIndexesAndShortDataRefused() public view {
         QAgentVault.Voucher memory v = _voucher(ONE, "i");
         bytes32 d = vault.voucherDigest(v);
-        QAgentVault.WebAuthnSig memory w = abi.decode(_sign(d, 0x05, _json(d), KEY), (QAgentVault.WebAuthnSig));
+        QAgentVault.WebAuthnSig memory w =
+            abi.decode(_sign(d, 0x05, _json(d), KEY), (QAgentVault.WebAuthnSig));
         w.challengeIndex = 10_000;
         assertFalse(vault.verifyPasskey(d, abi.encode(w), px, py));
         w.challengeIndex = 23;
         w.authenticatorData = hex"0005";
         assertFalse(vault.verifyPasskey(d, abi.encode(w), px, py));
+    }
+
+    function test_wrongRpIdHashRefused() public view {
+        QAgentVault.Voucher memory v = _voucher(ONE, "wrong-rp");
+        bytes32 digest = vault.voucherDigest(v);
+        bytes memory wrongRpHash = abi.encodePacked(sha256("attacker.example"));
+        bytes memory sig = _signWithRpHash(0x05, _json(digest), KEY, wrongRpHash);
+        assertFalse(vault.verifyPasskey(digest, sig, px, py));
+    }
+
+    function test_wrongOriginRefused() public view {
+        QAgentVault.Voucher memory v = _voucher(ONE, "wrong-origin");
+        bytes32 digest = vault.voucherDigest(v);
+        bytes memory sig = _sign(digest, 0x05, _jsonWithOrigin(digest, "https://attacker.example"), KEY);
+        assertFalse(vault.verifyPasskey(digest, sig, px, py));
+    }
+
+    function test_crossOriginAssertionRefused() public view {
+        QAgentVault.Voucher memory v = _voucher(ONE, "cross-origin");
+        bytes32 digest = vault.voucherDigest(v);
+        string memory json = string.concat(
+            '{"type":"webauthn.get","challenge":"',
+            Base64.encodeURL(abi.encodePacked(digest)),
+            '","origin":"',
+            ORIGIN,
+            '","crossOrigin":true}'
+        );
+        bytes memory sig = _sign(digest, 0x05, json, KEY);
+        assertFalse(vault.verifyPasskey(digest, sig, px, py));
     }
 
     function test_ecdsaCannotSignForPasskeyLine() public {
@@ -164,7 +221,8 @@ contract QAgentVaultPasskeyTest is Test {
         vm.stopPrank();
         vm.prank(agent);
         vault.openLine(m2, rider, uint128(ONE), uint64(block.timestamp + 1 days));
-        QAgentVault.Voucher memory v = QAgentVault.Voucher(m2, ONE / 2, "a", uint64(block.timestamp), 2, 0, type(uint64).max);
+        QAgentVault.Voucher memory v =
+            QAgentVault.Voucher(m2, ONE / 2, "a", uint64(block.timestamp), 2, 0, type(uint64).max);
         vault.redeem(v, _signed(v));
         assertEq(token.balanceOf(m2), ONE / 2);
     }

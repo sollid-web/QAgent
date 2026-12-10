@@ -33,11 +33,18 @@ contract QAgentSessionAccountTest is Test {
         vault = new QAgentVault(
             IERC20(address(token)),
             owner,
-            QAgentVault.Policy({maxPerPayment: uint128(5 * ONE), dailyCap: uint128(10 * ONE), approvalThreshold: uint128(3 * ONE)})
+            QAgentVault.Policy({
+                maxPerPayment: uint128(5 * ONE),
+                dailyCap: uint128(10 * ONE),
+                approvalThreshold: uint128(3 * ONE)
+            }),
+            "https://qagent-testnet.vercel.app",
+            "qagent-testnet.vercel.app"
         );
         token.mint(address(vault), 100 * ONE);
         until = uint48(block.timestamp + 1 days);
-        account = new QAgentSessionAccount(address(this), address(vault), owner, session, until, uint128(2 * ONE));
+        account =
+            new QAgentSessionAccount(address(this), address(vault), owner, session, until, uint128(2 * ONE));
         vm.startPrank(owner);
         vault.setPayee(supplier, NAME, 0, true);
         vault.setAgent(address(account), true);
@@ -46,11 +53,21 @@ contract QAgentSessionAccountTest is Test {
 
     // ─── helpers ────────────────────────────────────────────────────────
 
-    function payCall(address payee, bytes32 name, uint256 amount, bytes32 ref) internal view returns (bytes memory) {
-        return abi.encodeCall(account.execute, (address(vault), 0, abi.encodeCall(vault.pay, (payee, name, amount, ref))));
+    function payCall(address payee, bytes32 name, uint256 amount, bytes32 ref)
+        internal
+        view
+        returns (bytes memory)
+    {
+        return abi.encodeCall(
+            account.execute, (address(vault), 0, abi.encodeCall(vault.pay, (payee, name, amount, ref)))
+        );
     }
 
-    function op(bytes memory callData, uint256 key, bytes32 hash) internal pure returns (PackedUserOperation memory o) {
+    function op(bytes memory callData, uint256 key, bytes32 hash)
+        internal
+        pure
+        returns (PackedUserOperation memory o)
+    {
         o.callData = callData;
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, MessageHashUtils.toEthSignedMessageHash(hash));
         o.signature = abi.encodePacked(r, s, v);
@@ -89,14 +106,20 @@ contract QAgentSessionAccountTest is Test {
     }
 
     function test_sessionKey_accountAdmin_rejected() public {
-        assertEq(validate(abi.encodeCall(account.setSession, (session, type(uint48).max, type(uint128).max)), sessionKey), 1);
+        assertEq(
+            validate(
+                abi.encodeCall(account.setSession, (session, type(uint48).max, type(uint128).max)), sessionKey
+            ),
+            1
+        );
         assertEq(validate(abi.encodeCall(account.setOwner, (attacker)), sessionKey), 1);
     }
 
     function test_sessionKey_truncatedOrPaddedPay_rejected() public {
         bytes memory shortPay = abi.encodePacked(vault.pay.selector, abi.encode(supplier, NAME));
         assertEq(validate(abi.encodeCall(account.execute, (address(vault), 0, shortPay)), sessionKey), 1);
-        bytes memory longPay = abi.encodePacked(abi.encodeCall(vault.pay, (supplier, NAME, ONE, bytes32("X"))), uint256(0));
+        bytes memory longPay =
+            abi.encodePacked(abi.encodeCall(vault.pay, (supplier, NAME, ONE, bytes32("X"))), uint256(0));
         assertEq(validate(abi.encodeCall(account.execute, (address(vault), 0, longPay)), sessionKey), 1);
         assertEq(validate(hex"b61d27", sessionKey), 1);
     }
@@ -151,10 +174,12 @@ contract QAgentSessionAccountTest is Test {
     }
 
     function test_execute_vaultStillRefusesWrongName() public {
-        bytes memory data = abi.encodeCall(vault.pay, (supplier, keccak256("ADEBAYO F00DS LTD"), ONE, bytes32("INV-1")));
+        bytes memory data =
+            abi.encodeCall(vault.pay, (supplier, keccak256("ADEBAYO F00DS LTD"), ONE, bytes32("INV-1")));
         vm.expectRevert(
             abi.encodeWithSelector(
-                QAgentSessionAccount.CallFailed.selector, abi.encodeWithSelector(QAgentVault.PayeeNameMismatch.selector, supplier)
+                QAgentSessionAccount.CallFailed.selector,
+                abi.encodeWithSelector(QAgentVault.PayeeNameMismatch.selector, supplier)
             )
         );
         account.execute(address(vault), 0, data);
@@ -164,7 +189,8 @@ contract QAgentSessionAccountTest is Test {
         bytes memory data = abi.encodeCall(vault.pay, (attacker, NAME, ONE, bytes32("INV-1")));
         vm.expectRevert(
             abi.encodeWithSelector(
-                QAgentSessionAccount.CallFailed.selector, abi.encodeWithSelector(QAgentVault.UnknownPayee.selector, attacker)
+                QAgentSessionAccount.CallFailed.selector,
+                abi.encodeWithSelector(QAgentVault.UnknownPayee.selector, attacker)
             )
         );
         account.execute(address(vault), 0, data);
@@ -205,7 +231,8 @@ contract QAgentSessionAccountTest is Test {
     }
 
     function test_constructor_noSession() public {
-        QAgentSessionAccount a = new QAgentSessionAccount(address(this), address(vault), owner, address(0), until, 1);
+        QAgentSessionAccount a =
+            new QAgentSessionAccount(address(this), address(vault), owner, address(0), until, 1);
         assertEq(a.sessionKey(), address(0));
         assertEq(a.maxPerPayment(), 0);
     }

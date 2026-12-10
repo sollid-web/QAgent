@@ -322,7 +322,7 @@ async function phaseVouchers() {
   const accepted: AcceptedVoucher[] = [];
   const now = Math.floor(Date.now() / 1000);
   for (const v of vs) {
-    const c = await checkVoucherOffline(v, cached, accepted, now);
+    const c = await checkVoucherOffline(v, cached, accepted, now, "https://qagent-testnet.vercel.app");
     if (!c.ok) throw new Error(`offline check refused a good voucher: ${c.reason}`);
     accepted.push({ voucher: v, acceptedAt: now, status: "queued" });
   }

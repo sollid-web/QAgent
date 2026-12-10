@@ -188,7 +188,7 @@ export default function MerchantPage() {
       setBadCode(null);
       try {
         const voucher = decodeVoucher(text);
-        const check = await checkVoucherOffline(voucher, line, accepted, Math.floor(Date.now() / 1000));
+        const check = await checkVoucherOffline(voucher, line, accepted, Math.floor(Date.now() / 1000), window.location.origin);
         setCandidate({ voucher, check });
         try {
           navigator.vibrate?.(check.ok ? 60 : [90, 60, 90]);

@@ -25,6 +25,7 @@ const rider = privateKeyToAccount(generatePrivateKey());
 const merchant = addr(KEYS.supplier);
 const vault = "0x1111111111111111111111111111111111111111" as const;
 const NOW = 1_800_000_000;
+const WEBAUTHN_ORIGIN = "https://qagent-testnet.vercel.app";
 const line: CachedLine = {
   chainId: 44005, vault, merchant, issuer: rider.address, lineId: 1,
   limit: 100_000_000n, redeemed: 20_000_000n, expiresAt: NOW + 7 * 86400, fetchedAt: NOW,
@@ -62,7 +63,7 @@ describe("offline vouchers", () => {
 
   it("accepts a good voucher and tracks what is left", async () => {
     const v = await sign(30_000_000n);
-    const r = await checkVoucherOffline(v, line, [], NOW);
+    const r = await checkVoucherOffline(v, line, [], NOW, WEBAUTHN_ORIGIN);
     assert.ok(r.ok);
     if (r.ok) assert.equal(r.leftAfter, 50_000_000n);
   });
@@ -72,7 +73,7 @@ describe("offline vouchers", () => {
     const accepted: AcceptedVoucher[] = [{ voucher: a, acceptedAt: NOW, status: "queued" }];
     const b = await sign(30_000_000n);
     const reason = async (v: Awaited<ReturnType<typeof sign>>, acc = accepted, l: CachedLine | null = line, t = NOW) => {
-      const r = await checkVoucherOffline(v, l ?? undefined, acc, t);
+      const r = await checkVoucherOffline(v, l ?? undefined, acc, t, WEBAUTHN_ORIGIN);
       return r.ok ? "ok" : r.reason;
     };
     assert.match(await reason(b), /Not enough left/);
@@ -111,7 +112,7 @@ describe("offline vouchers", () => {
 
   it("checks the voucher's own validity window", async () => {
     const reason = async (v: Awaited<ReturnType<typeof sign>>) => {
-      const r = await checkVoucherOffline(v, line, [], NOW);
+      const r = await checkVoucherOffline(v, line, [], NOW, WEBAUTHN_ORIGIN);
       return r.ok ? "ok" : r.reason;
     };
     // Valid from a little ahead of the merchant's clock (phone clocks drift): fine.

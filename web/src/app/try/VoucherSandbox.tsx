@@ -80,7 +80,7 @@ export function VoucherSandbox() {
 
   async function inspect(voucher: Voucher, label: string) {
     try {
-      const check = await checkVoucherOffline(voucher, line, accepted, Math.floor(Date.now() / 1000));
+      const check = await checkVoucherOffline(voucher, line, accepted, Math.floor(Date.now() / 1000), window.location.origin);
       setSeen({ voucher, check, label });
       setSandboxError("");
     } catch (error) {
@@ -108,7 +108,7 @@ export function VoucherSandbox() {
       // 1. Signed offline, by this page's throwaway rider key (made in your browser, never sent anywhere).
       const voucher = await signVoucher(rider, { ...base, amount: 1_250_000n, lineId: 1 });
       // 2. Stored / queued: the merchant phone's offline check, the same code the Merchant page runs.
-      const offline = await checkVoucherOffline(voucher, line, [], Math.floor(Date.now() / 1000));
+      const offline = await checkVoucherOffline(voucher, line, [], Math.floor(Date.now() / 1000), window.location.origin);
       let digest: Sample["digest"] = null;
       let dryRun: Sample["dryRun"] = null;
       if (!airplaneMode && vault && client) {

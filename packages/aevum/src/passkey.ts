@@ -6,7 +6,9 @@ import {
   hashTypedData,
   keccak256,
   numberToHex,
+  sha256,
   slice,
+  stringToHex,
   type Address,
   type Hex,
 } from "viem";
@@ -128,10 +130,16 @@ export async function signVoucherWithPasskey(rider: PasskeyRider, args: SignVouc
 }
 
 /** The same check QAgentVault.verifyPasskey does, for the merchant's phone with no connection. */
-export function verifyPasskeyVoucher(v: Voucher, key: { x: Hex; y: Hex }): boolean {
+export function verifyPasskeyVoucher(v: Voucher, key: { x: Hex; y: Hex }, expectedOrigin: string): boolean {
   const w = decodeWebAuthnSig(v.signature);
   if (!w) return false;
   try {
+    const origin = new URL(expectedOrigin);
+    if (origin.origin !== expectedOrigin || (origin.protocol !== "https:" && origin.hostname !== "localhost")) return false;
+    const clientData = JSON.parse(w.clientDataJSON) as { type?: unknown; origin?: unknown; crossOrigin?: unknown };
+    if (clientData.type !== "webauthn.get" || clientData.origin !== expectedOrigin || clientData.crossOrigin !== false) return false;
+    const rpIdHash = sha256(stringToHex(origin.hostname));
+    if (w.authenticatorData.slice(0, 66).toLowerCase() !== rpIdHash.toLowerCase()) return false;
     return WebAuthnP256.verify({
       challenge: voucherDigest(v),
       publicKey: { prefix: 4, x: BigInt(key.x), y: BigInt(key.y) },

@@ -26,7 +26,13 @@ contract QAgentVaultEdgesTest is Test {
         vault = new QAgentVault(
             IERC20(address(token)),
             owner,
-            QAgentVault.Policy({maxPerPayment: uint128(500 * ONE), dailyCap: uint128(300 * ONE), approvalThreshold: uint128(100 * ONE)})
+            QAgentVault.Policy({
+                maxPerPayment: uint128(500 * ONE),
+                dailyCap: uint128(300 * ONE),
+                approvalThreshold: uint128(100 * ONE)
+            }),
+            "https://qagent-testnet.vercel.app",
+            "qagent-testnet.vercel.app"
         );
         token.mint(address(vault), 1_000 * ONE);
         vm.startPrank(owner);
@@ -40,9 +46,17 @@ contract QAgentVaultEdgesTest is Test {
     function test_constructorRejectsZero() public {
         QAgentVault.Policy memory p;
         vm.expectRevert(QAgentVault.ZeroAddress.selector);
-        new QAgentVault(IERC20(address(0)), owner, p);
+        new QAgentVault(
+            IERC20(address(0)), owner, p, "https://qagent-testnet.vercel.app", "qagent-testnet.vercel.app"
+        );
         vm.expectRevert(QAgentVault.ZeroAddress.selector);
-        new QAgentVault(IERC20(address(token)), address(0), p);
+        new QAgentVault(
+            IERC20(address(token)),
+            address(0),
+            p,
+            "https://qagent-testnet.vercel.app",
+            "qagent-testnet.vercel.app"
+        );
     }
 
     function test_zeroInputsRejected() public {
@@ -89,7 +103,11 @@ contract QAgentVaultEdgesTest is Test {
 
     // ── check() mirrors pay() ──────────────────────────────
 
-    function _check(address p, bytes32 n, uint256 a, bytes32 r) internal view returns (bool ok, string memory why) {
+    function _check(address p, bytes32 n, uint256 a, bytes32 r)
+        internal
+        view
+        returns (bool ok, string memory why)
+    {
         (ok,, why) = vault.check(p, n, a, r);
     }
 
@@ -159,7 +177,9 @@ contract QAgentVaultEdgesTest is Test {
         vault.openLine(merchant, issuer, 0, soon);
         vm.expectRevert(QAgentVault.BadExpiry.selector);
         vault.openLine(merchant, issuer, 1, uint64(block.timestamp));
-        vm.expectRevert(abi.encodeWithSelector(QAgentVault.InsufficientFree.selector, 1_001 * ONE, 1_000 * ONE));
+        vm.expectRevert(
+            abi.encodeWithSelector(QAgentVault.InsufficientFree.selector, 1_001 * ONE, 1_000 * ONE)
+        );
         vault.openLine(merchant, issuer, uint128(1_001 * ONE), soon);
         vault.openLine(merchant, issuer, uint128(ONE), soon);
         vm.expectRevert(abi.encodeWithSelector(QAgentVault.LineActive.selector, merchant));
@@ -183,8 +203,15 @@ contract QAgentVaultEdgesTest is Test {
     }
 
     function test_redeemRefusals() public {
-        QAgentVault.Voucher memory v =
-            QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "a", issuedAt: 0, lineId: 1, validAfter: 0, validBefore: type(uint64).max});
+        QAgentVault.Voucher memory v = QAgentVault.Voucher({
+            merchant: merchant,
+            amount: ONE,
+            voucherId: "a",
+            issuedAt: 0,
+            lineId: 1,
+            validAfter: 0,
+            validBefore: type(uint64).max
+        });
         vm.expectRevert(abi.encodeWithSelector(QAgentVault.LineNotOpen.selector, merchant));
         vault.redeem(v, "");
         vm.prank(owner);

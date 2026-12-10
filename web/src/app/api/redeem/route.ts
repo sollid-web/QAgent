@@ -183,7 +183,7 @@ export async function POST(req: Request) {
       continue;
     }
     let signedByRider = false;
-    if (line.passkey) signedByRider = verifyPasskeyVoucher(v, line.passkey);
+    if (line.passkey) signedByRider = verifyPasskeyVoucher(v, line.passkey, process.env.WEBAUTHN_ORIGIN ?? "https://qagent-testnet.vercel.app");
     else {
       try {
         signedByRider = (await voucherSigner(v)) === getAddress(line.issuer);

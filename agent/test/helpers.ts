@@ -88,7 +88,13 @@ export async function deploy(): Promise<{ token: Address; vault: Address; tokenA
   const h2 = await owner.deployContract({
     abi: vaultArt.abi,
     bytecode: vaultArt.bytecode,
-    args: [token, owner.account.address, { maxPerPayment: 500_000_000n, dailyCap: 300_000_000n, approvalThreshold: 100_000_000n }],
+    args: [
+      token,
+      owner.account.address,
+      { maxPerPayment: 500_000_000n, dailyCap: 300_000_000n, approvalThreshold: 100_000_000n },
+      "https://qagent-testnet.vercel.app",
+      "qagent-testnet.vercel.app",
+    ],
   });
   const vault = (await c.public.waitForTransactionReceipt({ hash: h2 })).contractAddress!;
   const mint = await owner.writeContract({ address: token, abi: mock.abi, functionName: "mint", args: [vault, 1_000_000_000n] });

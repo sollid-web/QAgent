@@ -127,6 +127,8 @@ contract QAgentVault is EIP712 {
     // ─── State ──────────────────────────────────────────────────────────────
 
     IERC20 public immutable token;
+    bytes32 public immutable webAuthnRpIdHash;
+    bytes32 public immutable webAuthnOriginHash;
     address public owner;
     address public pendingOwner;
     bool public paused;
@@ -139,6 +141,7 @@ contract QAgentVault is EIP712 {
     mapping(address payee => mapping(uint256 day => uint256)) public paidToPayeeOnDay;
 
     Request[] private _requests;
+    mapping(uint256 requestId => bytes32 nameHash) private _requestNameHash;
 
     mapping(address merchant => Line) public lines;
     mapping(address merchant => mapping(bytes32 voucherId => bool)) public voucherUsed;
@@ -198,16 +201,29 @@ contract QAgentVault is EIP712 {
     event RequestApproved(uint256 indexed id);
     event RequestRejected(uint256 indexed id);
     event LineOpened(
-        address indexed merchant, address indexed issuer, uint64 indexed lineId, uint256 limit, uint64 expiresAt, address by
+        address indexed merchant,
+        address indexed issuer,
+        uint64 indexed lineId,
+        uint256 limit,
+        uint64 expiresAt,
+        address by
     );
-    event LineExtended(address indexed merchant, uint64 indexed lineId, uint256 limit, uint64 expiresAt, address by);
+    event LineExtended(
+        address indexed merchant, uint64 indexed lineId, uint256 limit, uint64 expiresAt, address by
+    );
     event LineClosed(address indexed merchant, uint64 indexed lineId, uint256 released);
     event VoucherRedeemed(
-        address indexed merchant, uint64 indexed lineId, bytes32 indexed voucherId, uint256 amount, address submitter
+        address indexed merchant,
+        uint64 indexed lineId,
+        bytes32 indexed voucherId,
+        uint256 amount,
+        address submitter
     );
     event IssuerRevoked(address indexed issuer);
     /// @notice An offline-signed agent payment was submitted by `relayer`. `requestId` as `pay`.
-    event PaymentRelayed(bytes32 indexed ref, address indexed agent, address indexed relayer, uint256 requestId);
+    event PaymentRelayed(
+        bytes32 indexed ref, address indexed agent, address indexed relayer, uint256 requestId
+    );
     /// @notice A batch item was refused and skipped. `key` is the voucherId or payment ref;
     ///         `errorSelector` is the custom error it hit (0 if the call gave no reason).
     event SettlementRejected(bytes32 indexed key, bytes4 errorSelector);
@@ -245,6 +261,7 @@ contract QAgentVault is EIP712 {
     error WrongIssuer(address signer);
     error BadPasskey();
     error BadPasskeySignature();
+    error BadWebAuthnConfig();
     error VoucherAlreadyUsed(bytes32 voucherId);
     error OverLine(uint256 wouldRedeem, uint256 limit);
     error NotYetValid(uint256 validAfter);
@@ -265,9 +282,22 @@ contract QAgentVault is EIP712 {
         _;
     }
 
-    constructor(IERC20 token_, address owner_, Policy memory policy_) EIP712("QAgentVault", "1") {
-        if (address(token_) == address(0) || owner_ == address(0)) revert ZeroAddress();
+    constructor(
+        IERC20 token_,
+        address owner_,
+        Policy memory policy_,
+        string memory webAuthnOrigin_,
+        string memory webAuthnRpId_
+    ) EIP712("QAgentVault", "1") {
+        if (address(token_) == address(0) || owner_ == address(0)) {
+            revert ZeroAddress();
+        }
+        if (bytes(webAuthnOrigin_).length == 0 || bytes(webAuthnRpId_).length == 0) {
+            revert BadWebAuthnConfig();
+        }
         token = token_;
+        webAuthnOriginHash = keccak256(bytes(webAuthnOrigin_));
+        webAuthnRpIdHash = sha256(bytes(webAuthnRpId_));
         owner = owner_;
         policy = policy_;
         emit OwnerChanged(owner_);
@@ -295,9 +325,8 @@ contract QAgentVault is EIP712 {
         bytes32 s
     ) external {
         if (amount == 0) revert ZeroAmount();
-        IERC3009(address(token)).receiveWithAuthorization(
-            from, address(this), amount, validAfter, validBefore, nonce, v, r, s
-        );
+        IERC3009(address(token))
+            .receiveWithAuthorization(from, address(this), amount, validAfter, validBefore, nonce, v, r, s);
         emit Deposited(from, amount);
     }
 
@@ -444,7 +473,9 @@ contract QAgentVault is EIP712 {
     function agentPaymentDigest(AgentPayment calldata p) public view returns (bytes32) {
         return _hashTypedDataV4(
             keccak256(
-                abi.encode(AGENT_PAYMENT_TYPEHASH, p.payee, p.nameHash, p.amount, p.ref, p.validAfter, p.validBefore)
+                abi.encode(
+                    AGENT_PAYMENT_TYPEHASH, p.payee, p.nameHash, p.amount, p.ref, p.validAfter, p.validBefore
+                )
             )
         );
     }
@@ -453,7 +484,10 @@ contract QAgentVault is EIP712 {
     ///         still be an agent, the vault must not be paused, and every `pay` rule applies.
     ///         `ref` is the nonce: a signed payment settles at most once, and only inside its window.
     /// @return requestId as `pay`.
-    function payBySig(AgentPayment calldata p, bytes calldata signature) external returns (uint256 requestId) {
+    function payBySig(AgentPayment calldata p, bytes calldata signature)
+        external
+        returns (uint256 requestId)
+    {
         return _payBySig(p, signature, msg.sender);
     }
 
@@ -482,6 +516,7 @@ contract QAgentVault is EIP712 {
         refUsed[ref] = true;
 
         if (amount > policy.approvalThreshold) {
+            uint256 id = _requests.length;
             _requests.push(
                 Request({
                     payee: payee,
@@ -491,7 +526,7 @@ contract QAgentVault is EIP712 {
                     ref: ref
                 })
             );
-            uint256 id = _requests.length - 1;
+            _requestNameHash[id] = nameHash;
             emit ApprovalRequested(id, payee, amount, ref);
             return id + 1;
         }
@@ -509,6 +544,8 @@ contract QAgentVault is EIP712 {
         if (block.timestamp > uint256(r.createdAt) + APPROVAL_TTL) revert RequestExpired(id);
         Payee memory p = payees[r.payee];
         if (!p.active) revert UnknownPayee(r.payee);
+        if (p.nameHash != _requestNameHash[id]) revert PayeeNameMismatch(r.payee);
+        if (r.amount > policy.maxPerPayment) revert OverPerPaymentCap(r.amount, policy.maxPerPayment);
         r.status = RequestStatus.Approved;
         _spend(r.payee, p.dailyCap, r.amount, false);
         token.safeTransfer(r.payee, r.amount);
@@ -574,8 +611,9 @@ contract QAgentVault is EIP712 {
         }
         _reserve(limit);
         lineId = ++lineCount;
-        lines[merchant] =
-            Line({issuer: issuer, expiresAt: expiresAt, limit: limit, redeemed: 0, id: lineId, byAgent: byAgent});
+        lines[merchant] = Line({
+            issuer: issuer, expiresAt: expiresAt, limit: limit, redeemed: 0, id: lineId, byAgent: byAgent
+        });
         emit LineOpened(merchant, issuer, lineId, limit, expiresAt, msg.sender);
     }
 
@@ -623,7 +661,14 @@ contract QAgentVault is EIP712 {
         return _hashTypedDataV4(
             keccak256(
                 abi.encode(
-                    VOUCHER_TYPEHASH, v.merchant, v.amount, v.voucherId, v.issuedAt, v.lineId, v.validAfter, v.validBefore
+                    VOUCHER_TYPEHASH,
+                    v.merchant,
+                    v.amount,
+                    v.voucherId,
+                    v.issuedAt,
+                    v.lineId,
+                    v.validAfter,
+                    v.validBefore
                 )
             )
         );
@@ -640,7 +685,10 @@ contract QAgentVault is EIP712 {
     /// @notice Settle a queue of vouchers in one transaction. A voucher that fails (expired, used,
     ///         over the line...) is skipped with `SettlementRejected` instead of sinking the batch.
     /// @return settled how many were redeemed.
-    function redeemBatch(Voucher[] calldata vs, bytes[] calldata signatures) external returns (uint256 settled) {
+    function redeemBatch(Voucher[] calldata vs, bytes[] calldata signatures)
+        external
+        returns (uint256 settled)
+    {
         if (vs.length != signatures.length) revert LengthMismatch();
         for (uint256 i; i < vs.length; ++i) {
             try this.settleVoucher(vs[i], signatures[i], msg.sender) {
@@ -722,9 +770,8 @@ contract QAgentVault is EIP712 {
     /// @notice Check a WebAuthn (passkey) signature over `digest`.
     /// @param signature abi.encode(bytes authenticatorData, string clientDataJSON,
     ///        uint256 challengeIndex, uint256 typeIndex, bytes32 r, bytes32 s)
-    /// @dev Requires user presence and user verification (fingerprint, face or screen lock), the
-    ///      assertion type, and the digest as the challenge. The relying party is not checked:
-    ///      a passkey only signs for the site it was made on, and the digest binds chain and vault.
+    /// @dev Requires user presence and verification, the configured RP ID hash and origin,
+    ///      assertion type, and the digest as the challenge.
     function verifyPasskey(bytes32 digest, bytes calldata signature, bytes32 x, bytes32 y)
         public
         view
@@ -732,21 +779,57 @@ contract QAgentVault is EIP712 {
     {
         WebAuthnSig memory w = abi.decode(signature, (WebAuthnSig));
         if (w.authenticatorData.length < 37) return false;
+        bytes memory authenticatorData = w.authenticatorData;
+        bytes32 rpIdHash;
+        assembly ("memory-safe") {
+            rpIdHash := mload(add(authenticatorData, 32))
+        }
+        if (rpIdHash != webAuthnRpIdHash) return false;
         if (uint8(w.authenticatorData[32]) & 0x05 != 0x05) return false; // UP and UV
         if (!_clientDataOk(bytes(w.clientDataJSON), w.challengeIndex, w.typeIndex, digest)) return false;
         bytes32 s = w.s;
         if (uint256(s) > P256_HALF_N) s = bytes32(P256_N - uint256(s)); // authenticators may return high s
-        return P256.verify(sha256(abi.encodePacked(w.authenticatorData, sha256(bytes(w.clientDataJSON)))), w.r, s, x, y);
+        return P256.verify(
+            sha256(abi.encodePacked(w.authenticatorData, sha256(bytes(w.clientDataJSON)))), w.r, s, x, y
+        );
     }
 
     function _clientDataOk(bytes memory c, uint256 challengeIndex, uint256 typeIndex, bytes32 digest)
         private
-        pure
+        view
         returns (bool)
     {
         if (!_at(c, typeIndex, bytes('"type":"webauthn.get"'))) return false;
-        bytes memory want = bytes.concat('"challenge":"', bytes(Base64.encodeURL(abi.encodePacked(digest))), '"');
+        if (!_originOk(c)) return false;
+        bytes memory want =
+            bytes.concat('"challenge":"', bytes(Base64.encodeURL(abi.encodePacked(digest))), '"');
         return _at(c, challengeIndex, want);
+    }
+
+    function _originOk(bytes memory c) private view returns (bool) {
+        bytes memory originPrefix = bytes('"origin":"');
+        bytes memory crossOriginFalse = bytes('"crossOrigin":false');
+        uint256 originIndex = type(uint256).max;
+        uint256 originMatches;
+        uint256 crossOriginMatches;
+        for (uint256 i; i + originPrefix.length <= c.length; ++i) {
+            if (_at(c, i, originPrefix)) {
+                originIndex = i;
+                ++originMatches;
+            }
+            if (_at(c, i, crossOriginFalse)) ++crossOriginMatches;
+        }
+        if (originMatches != 1 || crossOriginMatches != 1) return false;
+
+        uint256 start = originIndex + originPrefix.length;
+        uint256 end = start;
+        while (end < c.length && c[end] != '"') ++end;
+        if (end == c.length) return false;
+        bytes memory origin = new bytes(end - start);
+        for (uint256 i; i < origin.length; ++i) {
+            origin[i] = c[start + i];
+        }
+        return keccak256(origin) == webAuthnOriginHash;
     }
 
     function _at(bytes memory data, uint256 i, bytes memory part) private pure returns (bool) {

@@ -46,7 +46,7 @@ export function PayloadInspector({ voucher, passkey, open = false }: { voucher: 
     if (data.webauthn) {
       setSigner(
         passkey
-          ? verifyPasskeyVoucher(voucher, passkey)
+          ? verifyPasskeyVoucher(voucher, passkey, window.location.origin)
             ? "Passkey (WebAuthn P-256): valid for this line's rider"
             : "Passkey (WebAuthn P-256): NOT valid for this line's rider"
           : "Passkey (WebAuthn P-256): checked against the line's registered passkey",

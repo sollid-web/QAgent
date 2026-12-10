@@ -30,7 +30,13 @@ contract QAgentVaultTest is Test {
         vault = new QAgentVault(
             IERC20(address(token)),
             owner,
-            QAgentVault.Policy({maxPerPayment: uint128(500 * ONE), dailyCap: uint128(300 * ONE), approvalThreshold: uint128(100 * ONE)})
+            QAgentVault.Policy({
+                maxPerPayment: uint128(500 * ONE),
+                dailyCap: uint128(300 * ONE),
+                approvalThreshold: uint128(100 * ONE)
+            }),
+            "https://qagent-testnet.vercel.app",
+            "qagent-testnet.vercel.app"
         );
         token.mint(address(vault), 1_000 * ONE);
         vm.startPrank(owner);
@@ -131,6 +137,39 @@ contract QAgentVaultTest is Test {
         vault.approve(0);
     }
 
+    function test_approvalRejectsChangedPayeeName() public {
+        vm.prank(agent);
+        vault.pay(supplier, SUPPLIER_NAME, 250 * ONE, "NAME-CHANGE");
+
+        bytes32 changedName = keccak256("Adebayo Foods New Account");
+        vm.prank(owner);
+        vault.setPayee(supplier, changedName, 0, true);
+
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.PayeeNameMismatch.selector, supplier));
+        vault.approve(0);
+        assertEq(token.balanceOf(supplier), 0);
+    }
+
+    function test_approvalRechecksCurrentPerPaymentCap() public {
+        vm.prank(agent);
+        vault.pay(supplier, SUPPLIER_NAME, 250 * ONE, "LOWERED-CAP");
+
+        vm.prank(owner);
+        vault.setPolicy(
+            QAgentVault.Policy({
+                maxPerPayment: uint128(200 * ONE),
+                dailyCap: uint128(300 * ONE),
+                approvalThreshold: uint128(100 * ONE)
+            })
+        );
+
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(QAgentVault.OverPerPaymentCap.selector, 250 * ONE, 200 * ONE));
+        vault.approve(0);
+        assertEq(token.balanceOf(supplier), 0);
+    }
+
     function test_rejectedRequestPaysNothing() public {
         vm.prank(agent);
         vault.pay(supplier, SUPPLIER_NAME, 250 * ONE, "BIG");
@@ -165,7 +204,11 @@ contract QAgentVaultTest is Test {
         (,,,, id,) = vault.lines(m);
     }
 
-    function _voucher(uint256 amount, bytes32 id) internal view returns (QAgentVault.Voucher memory v, bytes memory sig) {
+    function _voucher(uint256 amount, bytes32 id)
+        internal
+        view
+        returns (QAgentVault.Voucher memory v, bytes memory sig)
+    {
         v = QAgentVault.Voucher({
             merchant: merchant,
             amount: amount,
@@ -224,8 +267,15 @@ contract QAgentVaultTest is Test {
     function test_wrongIssuerRefused() public {
         _openLine(uint128(100 * ONE));
         (, uint256 otherKey) = makeAddrAndKey("thief");
-        QAgentVault.Voucher memory v =
-            QAgentVault.Voucher({merchant: merchant, amount: ONE, voucherId: "x", issuedAt: 1, lineId: _lineId(merchant), validAfter: 0, validBefore: type(uint64).max});
+        QAgentVault.Voucher memory v = QAgentVault.Voucher({
+            merchant: merchant,
+            amount: ONE,
+            voucherId: "x",
+            issuedAt: 1,
+            lineId: _lineId(merchant),
+            validAfter: 0,
+            validBefore: type(uint64).max
+        });
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(otherKey, vault.voucherDigest(v));
         vm.expectRevert();
         vault.redeem(v, abi.encodePacked(r, s, vv));
@@ -375,7 +425,9 @@ contract QAgentVaultTest is Test {
     function _allowAgentLines() internal {
         vm.startPrank(owner);
         vault.setLinePolicy(
-            QAgentVault.LinePolicy({maxPerLine: uint128(50 * ONE), maxAgentReserved: uint128(80 * ONE), maxDuration: 3 days})
+            QAgentVault.LinePolicy({
+                maxPerLine: uint128(50 * ONE), maxAgentReserved: uint128(80 * ONE), maxDuration: 3 days
+            })
         );
         vault.setMerchant(merchant, true);
         vault.setIssuer(issuer, true);
@@ -418,7 +470,9 @@ contract QAgentVaultTest is Test {
         vault.openLine(merchant, issuer, uint128(51 * ONE), soon);
         vm.expectRevert(
             abi.encodeWithSelector(
-                QAgentVault.LineTooLong.selector, uint64(block.timestamp + 4 days), uint64(block.timestamp + 3 days)
+                QAgentVault.LineTooLong.selector,
+                uint64(block.timestamp + 4 days),
+                uint64(block.timestamp + 3 days)
             )
         );
         vault.openLine(merchant, issuer, uint128(ONE), uint64(block.timestamp + 4 days));

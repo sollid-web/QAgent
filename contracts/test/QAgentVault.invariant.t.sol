@@ -31,7 +31,14 @@ contract VaultHandler is Test {
     uint256 public calls;
     uint256 internal nonce;
 
-    constructor(QAgentVault v, MockUSD8 t, address owner_, address agent_, address issuer_, uint256 issuerKey_) {
+    constructor(
+        QAgentVault v,
+        MockUSD8 t,
+        address owner_,
+        address agent_,
+        address issuer_,
+        uint256 issuerKey_
+    ) {
         vault = v;
         token = t;
         owner = owner_;
@@ -112,7 +119,9 @@ contract VaultHandler is Test {
         amount = bound(amount, 1, 600e6);
         uint256 before = token.balanceOf(payee);
         vm.prank(agent);
-        try vault.pay(payee, NAME, amount, keccak256(abi.encode("inv", nonce++))) returns (uint256 requestId) {
+        try vault.pay(payee, NAME, amount, keccak256(abi.encode("inv", nonce++))) returns (
+            uint256 requestId
+        ) {
             if (requestId == 0) {
                 uint256 day = block.timestamp / 1 days;
                 ghostAgentDirectSpend[day] += token.balanceOf(payee) - before;
@@ -207,8 +216,15 @@ contract VaultHandler is Test {
         (,,,, uint64 lineId,) = vault.lines(m);
         amount = bound(amount, 1, 150e6);
         bytes32 id = reuse ? bytes32(uint256(1)) : keccak256(abi.encode("v", nonce++));
-        QAgentVault.Voucher memory v =
-            QAgentVault.Voucher({merchant: m, amount: amount, voucherId: id, issuedAt: uint64(block.timestamp), lineId: lineId, validAfter: 0, validBefore: type(uint64).max});
+        QAgentVault.Voucher memory v = QAgentVault.Voucher({
+            merchant: m,
+            amount: amount,
+            voucherId: id,
+            issuedAt: uint64(block.timestamp),
+            lineId: lineId,
+            validAfter: 0,
+            validBefore: type(uint64).max
+        });
         (uint8 vv, bytes32 r, bytes32 s) = vm.sign(issuerKey, vault.voucherDigest(v));
         uint256 before = token.balanceOf(m);
         vm.prank(attacker); // relayers are untrusted; the money must still go to the merchant
@@ -236,18 +252,37 @@ contract VaultHandler is Test {
         amount = bound(amount, 1, 100e6);
         vm.startPrank(attacker);
         uint256 w = which % 6;
-        if (w == 0) try vault.withdraw(attacker, amount) {} catch {}
-        if (w == 1) try vault.pay(payee, NAME, amount, keccak256(abi.encode("x", nonce++))) {} catch {}
-        if (w == 2) try vault.openLine(attacker, attacker, uint128(amount), uint64(block.timestamp + 1 days)) {} catch {}
-        if (w == 3) try vault.setAgent(attacker, true) {} catch {}
-        if (w == 4) try vault.acceptOwner() {} catch {}
+        if (w == 0) {
+            try vault.withdraw(attacker, amount) {} catch {}
+        }
+        if (w == 1) {
+            try vault.pay(payee, NAME, amount, keccak256(abi.encode("x", nonce++))) {} catch {}
+        }
+        if (w == 2) {
+            try vault.openLine(attacker, attacker, uint128(amount), uint64(block.timestamp + 1 days)) {}
+                catch {}
+        }
+        if (w == 3) {
+            try vault.setAgent(attacker, true) {} catch {}
+        }
+        if (w == 4) {
+            try vault.acceptOwner() {} catch {}
+        }
         if (w == 5) {
             // a voucher signed by the attacker's own key
             (address m,) = (_m(amount), 0);
             (,,,, uint64 lineId,) = vault.lines(m);
-            QAgentVault.Voucher memory v =
-                QAgentVault.Voucher({merchant: m, amount: amount, voucherId: bytes32(amount), issuedAt: 0, lineId: lineId, validAfter: 0, validBefore: type(uint64).max});
-            (uint8 vv, bytes32 r, bytes32 s) = vm.sign(uint256(keccak256("attacker-key")), vault.voucherDigest(v));
+            QAgentVault.Voucher memory v = QAgentVault.Voucher({
+                merchant: m,
+                amount: amount,
+                voucherId: bytes32(amount),
+                issuedAt: 0,
+                lineId: lineId,
+                validAfter: 0,
+                validBefore: type(uint64).max
+            });
+            (uint8 vv, bytes32 r, bytes32 s) =
+                vm.sign(uint256(keccak256("attacker-key")), vault.voucherDigest(v));
             try vault.redeem(v, abi.encodePacked(r, s, vv)) {} catch {}
         }
         vm.stopPrank();
@@ -272,14 +307,22 @@ contract QAgentVaultInvariantTest is Test {
         vault = new QAgentVault(
             IERC20(address(token)),
             owner,
-            QAgentVault.Policy({maxPerPayment: 500e6, dailyCap: DAILY_CAP, approvalThreshold: 100e6})
+            QAgentVault.Policy({maxPerPayment: 500e6, dailyCap: DAILY_CAP, approvalThreshold: 100e6}),
+            "https://qagent-testnet.vercel.app",
+            "qagent-testnet.vercel.app"
         );
         token.mint(address(vault), 1_000e6);
         handler = new VaultHandler(vault, token, owner, agent, issuer, issuerKey);
         vm.startPrank(owner);
         vault.setAgent(agent, true);
-        vault.setLinePolicy(QAgentVault.LinePolicy({maxPerLine: 120e6, maxAgentReserved: MAX_AGENT_RESERVED, maxDuration: 5 days}));
-        for (uint256 i; i < 3; i++) vault.setMerchant(handler.merchantAt(i), true);
+        vault.setLinePolicy(
+            QAgentVault.LinePolicy({
+                maxPerLine: 120e6, maxAgentReserved: MAX_AGENT_RESERVED, maxDuration: 5 days
+            })
+        );
+        for (uint256 i; i < 3; i++) {
+            vault.setMerchant(handler.merchantAt(i), true);
+        }
         vault.setIssuer(issuer, true);
         vm.stopPrank();
         targetContract(address(handler));

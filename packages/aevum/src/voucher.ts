@@ -287,6 +287,7 @@ export async function checkVoucherOffline(
   line: CachedLine | undefined,
   accepted: AcceptedVoucher[],
   now: number,
+  expectedOrigin: string,
 ): Promise<OfflineCheck> {
   if (!line) return { ok: false, reason: "No credit line saved on this phone. Go online once and sync it." };
   if (v.chainId !== line.chainId || getAddress(v.vault) !== getAddress(line.vault)) {
@@ -313,7 +314,7 @@ export async function checkVoucherOffline(
   }
   let signer: Address;
   if (line.passkey) {
-    if (!verifyPasskeyVoucher(v, line.passkey)) {
+    if (!verifyPasskeyVoucher(v, line.passkey, expectedOrigin)) {
       return { ok: false, reason: "This voucher wasn't signed by the rider's passkey for your line." };
     }
     signer = getAddress(line.issuer);

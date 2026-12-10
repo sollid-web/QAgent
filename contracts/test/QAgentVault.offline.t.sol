@@ -49,7 +49,9 @@ contract QAgentVaultOfflineTest is Test {
                 maxPerPayment: uint128(500 * ONE),
                 dailyCap: uint128(300 * ONE),
                 approvalThreshold: uint128(100 * ONE)
-            })
+            }),
+            "https://qagent-testnet.vercel.app",
+            "qagent-testnet.vercel.app"
         );
     }
 
@@ -102,7 +104,11 @@ contract QAgentVaultOfflineTest is Test {
         sig = _signVoucher(issuerKey, v);
     }
 
-    function _voucher(uint256 amount, bytes32 id) internal view returns (QAgentVault.Voucher memory, bytes memory) {
+    function _voucher(uint256 amount, bytes32 id)
+        internal
+        view
+        returns (QAgentVault.Voucher memory, bytes memory)
+    {
         return _voucher(amount, id, uint64(block.timestamp - 1), uint64(block.timestamp + 1 days));
     }
 
@@ -405,7 +411,9 @@ contract QAgentVaultOfflineTest is Test {
         address m2 = makeAddr("m2");
         vm.startPrank(owner);
         vault.setLinePolicy(
-            QAgentVault.LinePolicy({maxPerLine: uint128(50 * ONE), maxAgentReserved: uint128(100 * ONE), maxDuration: 2 days})
+            QAgentVault.LinePolicy({
+                maxPerLine: uint128(50 * ONE), maxAgentReserved: uint128(100 * ONE), maxDuration: 2 days
+            })
         );
         vault.setMerchant(m2, true);
         vault.setIssuer(issuer, true);
@@ -474,7 +482,9 @@ contract QAgentVaultOfflineTest is Test {
         ps[2] = _payment(other, OTHER_NAME, 501 * ONE, "too-big");
         ps[3] = _payment(other, OTHER_NAME, 30 * ONE, "ok-2");
         ps[3].validBefore = uint64(block.timestamp + 5 minutes);
-        for (uint256 i; i < 4; i++) sigs[i] = _signPayment(vault, agentKey, ps[i]);
+        for (uint256 i; i < 4; i++) {
+            sigs[i] = _signPayment(vault, agentKey, ps[i]);
+        }
 
         // A queued payment that expired while waiting for connectivity is rejected, not fatal.
         QAgentVault.AgentPayment[] memory late = new QAgentVault.AgentPayment[](1);

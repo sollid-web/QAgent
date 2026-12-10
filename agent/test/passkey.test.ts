@@ -33,11 +33,11 @@ function fakePasskey() {
     x,
     y,
     address: passkeyAddress(x, y),
-    sign(digest: Hex, opts: { flags?: number; extra?: boolean } = {}) {
+    sign(digest: Hex, opts: { flags?: number; extra?: boolean; crossOrigin?: boolean } = {}) {
       const authenticatorData = OxHex.concat(rpIdHash, numberToHex(opts.flags ?? 0x05, { size: 1 }), "0x00000007") as Hex;
       const challenge = Base64.fromBytes(Bytes.fromHex(digest), { url: true, pad: false });
       const clientDataJSON =
-        `{"type":"webauthn.get","challenge":"${challenge}","origin":"https://qagent-testnet.vercel.app","crossOrigin":false` +
+        `{"type":"webauthn.get","challenge":"${challenge}","origin":"https://qagent-testnet.vercel.app","crossOrigin":${opts.crossOrigin ?? false}` +
         (opts.extra ? `,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template"}` : "}");
       const payload = Hash.sha256(OxHex.concat(authenticatorData, Hash.sha256(OxHex.fromString(clientDataJSON))));
       const { r, s } = P256.sign({ payload, privateKey });
@@ -47,10 +47,16 @@ function fakePasskey() {
 }
 
 const NOW = 1_800_000_000;
+const WEBAUTHN_ORIGIN = "https://qagent-testnet.vercel.app";
 const merchant = addr(KEYS.supplier);
 const vault = "0x1111111111111111111111111111111111111111" as Address;
 
-function voucher(pk: ReturnType<typeof fakePasskey>, amount: bigint, over: Partial<Voucher> = {}, opts?: { flags?: number; extra?: boolean }): Voucher {
+function voucher(
+  pk: ReturnType<typeof fakePasskey>,
+  amount: bigint,
+  over: Partial<Voucher> = {},
+  opts?: { flags?: number; extra?: boolean; crossOrigin?: boolean },
+): Voucher {
   const base = { chainId: 44005, vault, merchant, amount, voucherId: randomId(), issuedAt: NOW, lineId: 1, validAfter: 0, validBefore: NOW + 3 * 86400, ...over };
   return { ...base, signature: pk.sign(voucherDigest(base), opts) };
 }
@@ -79,25 +85,28 @@ describe("passkey vouchers", () => {
     const body = JSON.parse(Buffer.from(plain.slice(5), "base64url").toString());
     body.a = "9000000";
     const forged = decodeVoucher("qav1." + Buffer.from(JSON.stringify(body)).toString("base64url"));
-    assert.equal(verifyPasskeyVoucher(forged, pk), false);
+    assert.equal(verifyPasskeyVoucher(forged, pk, WEBAUTHN_ORIGIN), false);
   });
 
   it("the merchant's phone accepts a good one offline and refuses forgeries", async () => {
     const good = voucher(pk, 2_000_000n);
-    assert.ok(verifyPasskeyVoucher(good, pk));
-    assert.ok((await checkVoucherOffline(good, line, [], NOW)).ok);
+    assert.ok(verifyPasskeyVoucher(good, pk, WEBAUTHN_ORIGIN));
+    assert.ok((await checkVoucherOffline(good, line, [], NOW, WEBAUTHN_ORIGIN)).ok);
 
     const other = voucher(fakePasskey(), 2_000_000n);
-    const r1 = await checkVoucherOffline(other, line, [], NOW);
+    const r1 = await checkVoucherOffline(other, line, [], NOW, WEBAUTHN_ORIGIN);
     assert.ok(!r1.ok && /passkey/.test(r1.reason));
 
     const tampered = { ...good, amount: 9_000_000n };
-    assert.equal(verifyPasskeyVoucher(tampered, pk), false);
+    assert.equal(verifyPasskeyVoucher(tampered, pk, WEBAUTHN_ORIGIN), false);
     // The window is signed too: stretching it breaks the signature.
-    assert.equal(verifyPasskeyVoucher({ ...good, validBefore: good.validBefore + 86400 }, pk), false);
+    assert.equal(verifyPasskeyVoucher({ ...good, validBefore: good.validBefore + 86400 }, pk, WEBAUTHN_ORIGIN), false);
 
     const noFingerprint = voucher(pk, 1n, {}, { flags: 0x01 });
-    assert.equal(verifyPasskeyVoucher(noFingerprint, pk), false);
+    assert.equal(verifyPasskeyVoucher(noFingerprint, pk, WEBAUTHN_ORIGIN), false);
+    const crossOrigin = voucher(pk, 1n, {}, { crossOrigin: true });
+    assert.equal(verifyPasskeyVoucher(crossOrigin, pk, WEBAUTHN_ORIGIN), false);
+    assert.equal(verifyPasskeyVoucher(good, pk, "https://attacker.example"), false);
   });
 
   describe("on-chain", () => {
