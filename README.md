@@ -6,7 +6,7 @@
 
 **Post-quantum audit receipts and gasless execution:** optional ML-DSA-65-signed audit seals, plus ERC-4337 smart-account and EIP-3009 authorization paths.
 
-**Try it, no wallet needed:** https://qagent-testnet.vercel.app/try · **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence · **Security:** [SECURITY.md](SECURITY.md)
+**Try it, no wallet needed:** https://qagent-testnet.vercel.app/try · **DoraHacks:** [https://dorahacks.io/buidl/54033](https://dorahacks.io/buidl/54033) · **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence · **Security:** [SECURITY.md](SECURITY.md)
 
 **Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v5 [`0x73B544DB…4945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code).
 

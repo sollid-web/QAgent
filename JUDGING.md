@@ -18,6 +18,7 @@ Every score claim below points to source, tests or a transaction the judge can o
 | Live app | https://qagent-testnet.vercel.app (start at [/try](https://qagent-testnet.vercel.app/try)) |
 | Agent evidence | https://qagent-testnet.vercel.app/evidence (raw JSON: https://qagent.sollid.workers.dev/api/evidence) |
 | Proof scorecard | On [Home](https://qagent-testnet.vercel.app) and [/try](https://qagent-testnet.vercel.app/try), rendered on the server from the evidence bundle: agent payments, redeemed offline vouchers and red-team results, each with its explorer link, on first paint |
+| DoraHacks BUIDL | [https://dorahacks.io/buidl/54033](https://dorahacks.io/buidl/54033) |
 | Demo video | _added at submission_ |
 | Vault on Aevum testnet | v5: [`0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code), block 5361632 · history: v4, source verified: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
