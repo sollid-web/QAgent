@@ -70,7 +70,7 @@ On mainnet the owner should be a multisig or a smart account with a passkey.
 - A passkey's issuer address is derived from its public key (`passkeyAddress`), so anyone may register a passkey (`registerPasskey`) without being able to claim someone else's address, and no ordinary ECDSA key can sign for it.
 - With a PIN key, the voucher key is **encrypted with a PIN** (PBKDF2-SHA256 at 310,000 iterations, then AES-256-GCM, with the address bound as associated data). It locks after 10 minutes without signing, and repeated wrong PINs make the app wait longer and longer.
 - Even unlocked, the key can only sign vouchers that **pay the merchants that have lines for it**. The thief gets goods from those merchants, never money to themselves, and at most what's left on those lines.
-- **Limit:** a line's rider can't be changed or revoked while the line is open. That's deliberate: merchants who already accepted vouchers rely on it. Keep lines small and short. A PIN stops someone who picks up the phone; it doesn't stop an attacker who copies the phone's storage and guesses a short PIN offline. That's why passkeys are the default.
+- **Lost phone.** The owner calls `revokeIssuer`. That key can never open or top up a line again, including through the agent. A line already open stays redeemable until it expires, because merchants accepted those vouchers in good faith. Keep lines small and short. A PIN stops someone who picks up the phone; it doesn't stop an attacker who copies the phone's storage and guesses a short PIN offline. That's why passkeys are the default.
 
 ### Double spending offline
 
@@ -89,7 +89,7 @@ Two merchants each accept vouchers while offline. Will both be paid?
 
 ### The redeem relay is abused
 
-`/api/redeem` submits vouchers so merchants need no gas. It only ever calls `redeem()`, which always pays the voucher's own merchant, so the worst a caller can do is submit a valid voucher early. It accepts only the configured vault, simulates every call first (bad vouchers cost nothing), and rate-limits per IP and per day.
+`/api/redeem` submits vouchers so merchants need no gas. It only ever calls `redeem()`, which always pays the voucher's own merchant, so the worst a caller can do is submit a valid voucher early. It accepts only the configured vault and simulates every call first (bad vouchers cost nothing). The per-minute limit is per server instance. The daily cap is not: on Aevum it counts the relayer address's own transactions since 00:00 UTC, so a new Vercel instance cannot reset it. Per-minute bursts can still spend a little gas; the relayer key should hold only a little tQDAY.
 
 ### The admin token leaks
 
@@ -135,7 +135,7 @@ forge coverage --ir-minimum --report summary     # 100% of branches in QAgentVau
 cd ../agent && pnpm test                         # agent, signer, voucher, keystore, line manager
 ```
 
-- **58 unit tests** for `QAgentVault` (`QAgentVault.t.sol`, `QAgentVault.edges.t.sol`, `QAgentVault.passkey.t.sol`): every refusal path, with **100% branch coverage**. The passkey tests sign real P-256 WebAuthn assertions and check that a missing fingerprint, another passkey, a changed amount, a wrong challenge or assertion type, bad indexes and ECDSA signatures are all refused, and that high-s signatures are accepted.
+- **87 tests** for `QAgentVault` (`QAgentVault.t.sol`, `QAgentVault.edges.t.sol`, `QAgentVault.passkey.t.sol`, `QAgentVault.offline.t.sol`): every refusal path, with **100% branch coverage**. The passkey tests sign real P-256 WebAuthn assertions and check that a missing fingerprint, another passkey, a changed amount, a wrong challenge or assertion type, bad indexes and ECDSA signatures are all refused, and that high-s signatures are accepted. The offline file covers EIP-3009 windows, `payBySig`, `revokeIssuer` and batches.
 - **6 invariants**, each checked over 128,000 random calls from owner, agent, rider, relayer and attacker (`QAgentVault.invariant.t.sol`):
   1. reserved money is always backed by the vault's balance,
   2. the reserve bookkeeping matches the open lines exactly, and so does the agent's share,

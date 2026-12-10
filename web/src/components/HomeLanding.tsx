@@ -5,19 +5,37 @@ import { HomeSnapshot, type HomeSnapshotInitial } from "@/components/HomeSnapsho
 
 const steps = [
   {
-    title: "1. You Set the Guardrails",
+    title: "1. Reserve the merchant's money",
     description:
-      "Lock tUSD8 in your smart vault, approve trusted suppliers, and set daily spending limits. Even if someone tricks the AI, the vault refuses unauthorized transfers.",
+      "Lock a credit line for one shop. That tUSD8 stays reserved: the AI cannot spend it, and you cannot withdraw it, until the line ends.",
   },
   {
-    title: "2. AI Pays Verified Bills",
+    title: "2. Pay with a fingerprint, offline",
     description:
-      "Send an invoice in plain English or Pidgin. QAgent reads it, verifies the payee's real name on-chain, and pays—blocking 'changed bank account' scams automatically.",
+      "A rider signs a voucher on their phone with Face ID or a fingerprint. No signal. The merchant checks it on their own phone and knows it cannot bounce.",
   },
   {
-    title: "3. Fingerprint Payments With Zero Signal",
+    title: "3. The AI pays the other bills",
     description:
-      "Reserve offline credit for riders or field staff. They sign vouchers offline using FaceID or fingerprint; merchants verify and accept them with zero internet.",
+      "Supplier invoices are read by the model, then refused on-chain unless the payee, the name and the caps all match. A fooled model cannot touch the reserved credit.",
+  },
+];
+
+const contrasts = [
+  {
+    title: "Not another capped agent key",
+    description:
+      "Dozens of entries stop at a session key with a spend cap. That is table stakes. QAgent also settles when the phone has no connection.",
+  },
+  {
+    title: "The merchant is actually protected",
+    description:
+      "The line is reserved on-chain for that one shop. A look-alike name, a homoglyph, or a stolen agent key cannot redirect it.",
+  },
+  {
+    title: "The refusals were mined",
+    description:
+      "Sixteen attacks were sent to the live vault and refused, including a UserOperation through QDay's bundler. The proofs are on /try.",
   },
 ];
 
@@ -26,12 +44,12 @@ export function HomeLanding({ snapshot }: { snapshot: HomeSnapshotInitial }) {
     <main className="shell home-landing">
       <header className="hero-banner home-hero">
         <div className="hero-copy">
-          <p className="eyebrow">QAgent · supplier payments you can trust</p>
+          <p className="eyebrow">QAgent · payments that work with no signal</p>
           <QDayConnectionStatus />
-          <h1>An AI that can&apos;t pay the wrong person. Payments that work with no signal.</h1>
+          <h1>Pay when the network is down. The money is already reserved.</h1>
           <p className="lede">
-            Let AI handle your supplier bills without risking your wallet, and pay merchants offline with just a fingerprint—even in airplane
-            mode.
+            A rider signs with a fingerprint. The merchant accepts offline, because that tUSD8 cannot be spent by the AI or pulled back by
+            the owner. The same vault pays supplier bills, and still says no when an invoice is a lie.
           </p>
         </div>
         <div className="home-actions">
@@ -50,7 +68,7 @@ export function HomeLanding({ snapshot }: { snapshot: HomeSnapshotInitial }) {
       <section className="home-how" aria-labelledby="how-it-works">
         <div className="section-head">
           <p className="eyebrow">Simple by design</p>
-          <h2 id="how-it-works">How It Works in 3 Simple Steps</h2>
+          <h2 id="how-it-works">How a payment survives a dead zone</h2>
         </div>
         <ol className="home-steps">
           {steps.map((step) => (
@@ -65,6 +83,21 @@ export function HomeLanding({ snapshot }: { snapshot: HomeSnapshotInitial }) {
       <AskBar allowAdminActions={false} />
 
       <HomeSnapshot initial={snapshot} />
+
+      <section className="home-how" aria-labelledby="not-another-key">
+        <div className="section-head">
+          <p className="eyebrow">Where the field is crowded</p>
+          <h2 id="not-another-key">What the other builds don't do</h2>
+        </div>
+        <ol className="home-steps">
+          {contrasts.map((item) => (
+            <li className="home-step" key={item.title}>
+              <h3>{item.title}</h3>
+              <p>{item.description}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
 
       <Link className="home-trust-banner" href="/try#proofs">
         <span aria-hidden="true">🛡️</span>

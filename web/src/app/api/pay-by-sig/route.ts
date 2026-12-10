@@ -191,7 +191,7 @@ export async function POST(req: Request) {
   if (toSend.length === 0) return respond();
 
   const release = () => releaseInFlight(locks);
-  if (overDailyLimit()) {
+  if (await overDailyLimit({ chainId: net.chain.id, address: account.address })) {
     release();
     return fail("The relayer reached its daily limit. Try tomorrow or submit from your own wallet.", 503);
   }
@@ -209,7 +209,7 @@ export async function POST(req: Request) {
     }
     const wallet = createWalletClient({ account, chain: net.chain, transport: http() });
     const hash = await wallet.writeContract({ ...(call as object), gas: (gas * 12n) / 10n, type: "legacy" } as never);
-    countSent();
+    countSent(account.address);
     for (const i of sendIdx) results[i] = { ...results[i], status: "submitted" };
     return respond(hash);
   } catch (e) {

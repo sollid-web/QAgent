@@ -1,5 +1,8 @@
 # Aevum Builder Challenge #1 (QDay × DoraHacks): Competitive Landscape and Where QAgent Can Win
 
+> **Update, 10 Dec 2026. Do not judge QAgent from the research below.** It was written before the public repo caught up, against an earlier and smaller field. Live QAgent leads with offline vouchers against reserved merchant credit. Vault v4 is source-verified. ERC-4337 session keys go through QDay's bundler. Sixteen refusals are mined transactions. The red team is 18 poisoned invoices and 0 paid. Notes in this file that say "work in progress", "not deployed", "no ERC-4337" or "28 agent tests" are stale. Use [README.md](README.md) and [JUDGING.md](JUDGING.md). The attached roster of ~100 builds does not change the lane: capped agent keys and exact-amount invoice links are crowded; reserved offline credit is not.
+
+
 QAgent is up against a large field, likely 50+ public entries, and that field has piled into one idea: "an AI agent pays tUSD8 through an on-chain vault with spend caps, Confirmation of Payee and a kill switch." To win, QAgent has to lead with what nobody else combines: offline voucher payments, reserved merchant credit lines, and an AI payments agent that has been red-teamed. Its most visible weak spot today is presentation and evidence, not features.
 
 ## TL;DR

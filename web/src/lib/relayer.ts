@@ -11,10 +11,11 @@ import { aevumFork, isAnvilAccount, localAnvil } from "@aevum-kit/aevum";
  * use a dedicated key that holds only a little tQDAY, nothing else. anvil's public dev keys are
  * refused outside local chains.
  *
- * Rate limits, the daily cap and in-flight locks live in this process's memory. That's fine for
- * `next start` on one server. On serverless (Vercel, Netlify…) every instance has its own copy and
- * loses it on a cold start: move them to a shared store (Redis, Upstash, your database) before you
- * rely on them.
+ * The per-minute caps and in-flight locks live in this process's memory. On one server that is
+ * enough. On serverless (Vercel) each instance has its own copy, so a burst of cold starts can
+ * slip past the per-minute cap. The daily cap does not: on Aevum it counts transactions the
+ * relayer address has sent since 00:00 UTC (public explorer), plus sends this process has made
+ * that the explorer has not indexed yet. If the explorer is down, the in-process counter remains.
  */
 
 // This module holds the relayer key. Fail loudly if a client component ever imports it.
@@ -84,13 +85,73 @@ function rollDay() {
   }
 }
 /** True if the relayer has sent its daily allowance of transactions (shared by all routes). */
-export function overDailyLimit(): boolean {
+export async function overDailyLimit(scope?: { chainId?: number; address?: string }): Promise<boolean> {
   rollDay();
-  return sentToday >= DAILY_TX_LIMIT;
+  if (sentToday >= DAILY_TX_LIMIT) return true;
+  const address = scope?.address?.toLowerCase();
+  if (!address || scope?.chainId !== AEVUM_CHAIN_ID) return false;
+  const chain = await chainSendsToday(address);
+  if (chain === null) return false;
+  const pending = book && book.day === day && book.address === address ? book.pending : 0;
+  return chain + pending >= DAILY_TX_LIMIT;
 }
-export function countSent() {
+export function countSent(address?: string) {
   rollDay();
   sentToday++;
+  const key = address?.toLowerCase();
+  if (book && book.day === day && (!key || book.address === key)) book.pending++;
+}
+
+const AEVUM_CHAIN_ID = 44005;
+const EXPLORER_TXLIST = "https://explorer-test.qday.info/api";
+type DayBook = { day: string; address: string; chain: number; at: number; pending: number };
+let book: DayBook | null = null;
+
+/**
+ * How many transactions `address` has sent since 00:00 UTC, from the public explorer.
+ * Null when the explorer can't be read, so the caller keeps the in-process counter only.
+ */
+async function chainSendsToday(address: string): Promise<number | null> {
+  if (book && book.day === day && book.address === address && Date.now() - book.at < 15_000) return book.chain;
+  const start = Date.parse(`${day}T00:00:00Z`) / 1000;
+  try {
+    const url = `${EXPLORER_TXLIST}?module=account&action=txlist&address=${address}&page=1&offset=1000&sort=desc`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { message?: string; result?: { timeStamp?: string; from?: string }[] | string };
+    if (body.message === "No transactions found") {
+      rememberChain(address, 0);
+      return 0;
+    }
+    if (!Array.isArray(body.result)) return null;
+    let chain = 0;
+    for (const tx of body.result) {
+      const ts = Number(tx.timeStamp);
+      if (!Number.isFinite(ts) || ts < start) break;
+      if (tx.from?.toLowerCase() === address) chain++;
+    }
+    if (body.result.length === 1000) {
+      const oldest = Number(body.result.at(-1)?.timeStamp);
+      if (Number.isFinite(oldest) && oldest >= start) chain = Math.max(chain, DAILY_TX_LIMIT);
+    }
+    rememberChain(address, chain);
+    return chain;
+  } catch {
+    return null;
+  }
+}
+
+function rememberChain(address: string, chain: number) {
+  const same = book && book.day === day && book.address === address;
+  const prevChain = same ? book!.chain : 0;
+  const prevPending = same ? book!.pending : 0;
+  book = {
+    day,
+    address,
+    chain,
+    at: Date.now(),
+    pending: Math.max(0, prevPending - Math.max(0, chain - prevChain)),
+  };
 }
 
 const inFlight = new Map<string, number>();
@@ -115,7 +176,15 @@ export function releaseInFlight(keys: string | string[]) {
  */
 export function clientIp(req: Request): string {
   const trusted = process.env.TRUSTED_IP_HEADER?.trim().toLowerCase();
-  if (trusted) return req.headers.get(trusted)?.split(",")[0]?.trim() || "unknown";
+  if (trusted) {
+    const pinned = req.headers.get(trusted)?.split(",")[0]?.trim();
+    if (pinned) return pinned;
+  }
+  // The host sets these. A caller can forge X-Forwarded-For, so it is only the fallback.
+  for (const header of ["x-vercel-forwarded-for", "cf-connecting-ip"]) {
+    const value = req.headers.get(header)?.split(",")[0]?.trim();
+    if (value) return value;
+  }
   const xff = req.headers.get("x-forwarded-for");
   if (xff) return xff.split(",").at(-1)?.trim() || "unknown";
   return req.headers.get("x-real-ip")?.trim() || "unknown";

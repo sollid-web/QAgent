@@ -140,7 +140,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 
 ## Technical quality and platform integration (15)
 
-- **Tests:** 58 QAgentVault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 78 agent tests including local-chain runs; 127 local Foundry tests in all, including the PQ verifier, plus 3 Aevum fork tests. [Testing](SECURITY.md#testing)
+- **Tests:** 87 QAgentVault tests (unit, edge, passkey, offline) with **100% branch coverage**; 6 invariants over 128,000 random calls each; 78 agent tests including local-chain runs; 132 local Foundry tests in all, including the session account, checkout and PQ verifier, plus 3 Aevum fork tests. [Testing](SECURITY.md#testing)
 - **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
 - **Every line is open source.** Contracts, agent, signer, web app and scripts are all in this repository, with no prebuilt binaries.
 - **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.

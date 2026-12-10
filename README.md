@@ -20,7 +20,7 @@
 | **Prompt-Injection Defense** | Often relies on the model or off-chain spend policy to choose the payee | The AI can be fooled; the signer is constrained and the vault checks payee, name, caps, approvals and pause state on-chain |
 | **Key Isolation** | Agent/backend key may control the wallet directly | Separate daemon and signer Workers; the signer is limited to vault calls and the vault holds the funds |
 | **Confirmation of Payee** | Not necessarily enforced by the settlement contract | The vault checks the registered payee address and name hash on-chain |
-| **Verification Coverage** | Often demo-only or assertion-based | 58 QAgentVault unit tests, 6 invariants, documented 100% QAgentVault branch coverage, 78 agent tests, and 16 live on-chain refusal proofs (15 reverted transactions + 1 failed UserOperation event) |
+| **Verification Coverage** | Often demo-only or assertion-based | 87 QAgentVault tests, 6 invariants, documented 100% QAgentVault branch coverage, 135 Foundry tests in the repo, 78 agent tests, and 16 live on-chain refusal proofs (15 reverted transactions + 1 failed UserOperation event) |
 
 ## 60-Second Judge Walkthrough
 
@@ -164,7 +164,7 @@ forge test --match-contract QAgentVault -vv     # unit, edge and invariant tests
 forge coverage --ir-minimum --report summary    # 100% branches on QAgentVault
 ```
 
-58 unit tests with **100% branch coverage** of `QAgentVault`, plus 6 invariants checked over 128,000 random calls each (reserved money is always backed and never spent or withdrawn, vouchers never overpay a line, the agent stays within its daily cap and reserve budget, an attacker never gains funds or a role). Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
+87 QAgentVault tests (unit, edge, passkey and offline) with **100% branch coverage** of `QAgentVault`, plus 6 invariants checked over 128,000 random calls each (reserved money is always backed and never spent or withdrawn, vouchers never overpay a line, the agent stays within its daily cap and reserve budget, an attacker never gains funds or a role). 135 Foundry tests in the repo, including the session account, checkout and ML-DSA verifier. Compiled for Aevum's Shanghai EVM (`node tools/check-shanghai.mjs`).
 
 | Contract | Address on Aevum testnet |
 |---|---|

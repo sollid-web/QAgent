@@ -169,7 +169,7 @@ export async function POST(req: Request) {
     if (balance < value) return refuse(`Not enough tUSD8 in your wallet for this order. Get test tUSD8 from ${links.faucetWeb}`);
     if (used) return refuse("This signature was already used. Sign again.", 409);
 
-    if (overDailyLimit()) return refuse("The relayer reached its daily limit. Use Standard mode.", 503);
+    if (await overDailyLimit({ chainId: net.chain.id, address: account.address })) return refuse("The relayer reached its daily limit. Use Standard mode.", 503);
 
     const call = {
       account,
@@ -184,7 +184,7 @@ export async function POST(req: Request) {
     if (noGas) return refuse("The relayer is out of gas. Use Standard mode for now.", 503);
 
     const hash = await wallet.writeContract({ ...call, gas: (gas * 12n) / 10n, type: "legacy" });
-    countSent();
+    countSent(account.address);
     return NextResponse.json({ hash });
   } catch (e) {
     if (relayerOutOfGas(e)) {
