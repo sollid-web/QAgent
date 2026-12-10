@@ -48,7 +48,7 @@ export function useVault() {
     contracts: (vault
       ? [c("owner"), c("paused"), c("policy"), c("free"), c("reserved"), c("spentOnDay", [day]), c("requestCount"), c("token")]
       : []) as never,
-    query: { enabled: Boolean(vault), refetchInterval: 15_000 },
+    query: { enabled: Boolean(vault), refetchInterval: 5_000 },
   });
   const r = reads.data as { result?: unknown }[] | undefined;
   const policy = r?.[2]?.result as readonly [bigint, bigint, bigint] | undefined;

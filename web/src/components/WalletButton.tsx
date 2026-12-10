@@ -10,13 +10,29 @@ import { walletConnectProjectId } from "@/lib/env";
  * wallet app's own browser, where connecting works.
  */
 export function WalletButton() {
-  const [noWallet, setNoWallet] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [hasWallet, setHasWallet] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    setNoWallet(mobile && !("ethereum" in window) && !walletConnectProjectId);
+    setMobile(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+    const detect = () => {
+      if ("ethereum" in window) setHasWallet(true);
+    };
+    const announced = () => setHasWallet(true);
+    detect();
+    window.addEventListener("eip6963:announceProvider", announced);
+    window.addEventListener("ethereum#initialized", announced);
+    window.addEventListener("focus", detect);
+    document.addEventListener("visibilitychange", detect);
+    return () => {
+      window.removeEventListener("eip6963:announceProvider", announced);
+      window.removeEventListener("ethereum#initialized", announced);
+      window.removeEventListener("focus", detect);
+      document.removeEventListener("visibilitychange", detect);
+    };
   }, []);
 
+  const noWallet = mobile && !hasWallet && !walletConnectProjectId;
   if (!noWallet) {
     return <ConnectButton label="Connect" chainStatus="icon" showBalance={false} accountStatus={{ smallScreen: "avatar", largeScreen: "address" }} />;
   }

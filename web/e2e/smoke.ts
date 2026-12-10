@@ -262,6 +262,46 @@ async function networkSwitch(browser: Browser) {
   check("fresh connect on Home: switch prompted within 3s, before any action", n === 1, `${n} prompt(s)`);
   check("fresh connect on Home: banner shown after declining", (await fresh.page.getByRole("button", { name: /^Switch to /i }).count()) > 0);
   await fresh.ctx.close();
+
+  const late = await newPage(browser);
+  await late.page.goto(`${BASE}/`);
+  await late.page.getByRole("button", { name: /^Connect$/i }).click();
+  check("mobile with no injected provider shows wallet-app instructions", (await late.page.getByRole("link", { name: /Open in MetaMask/ }).count()) === 1);
+  await late.page.getByRole("button", { name: "Not now" }).click();
+  await late.page.evaluate(() => {
+    const listeners: Record<string, ((value: unknown) => void)[]> = {};
+    const provider = {
+      isMetaMask: true,
+      on(event: string, listener: (value: unknown) => void) {
+        listeners[event] = [...(listeners[event] ?? []), listener];
+        return provider;
+      },
+      removeListener(event: string, listener: (value: unknown) => void) {
+        listeners[event] = (listeners[event] ?? []).filter((item) => item !== listener);
+        return provider;
+      },
+      async request({ method }: { method: string }) {
+        if (method === "eth_accounts" || method === "eth_requestAccounts") return ["0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"];
+        if (method === "eth_chainId") return "0x7a69";
+        return null;
+      },
+    };
+    Object.assign(window, { ethereum: provider });
+    window.dispatchEvent(new Event("ethereum#initialized"));
+    window.dispatchEvent(
+      new CustomEvent("eip6963:announceProvider", {
+        detail: {
+          info: { uuid: "late-wallet-test", name: "MetaMask", icon: "", rdns: "io.metamask" },
+          provider,
+        },
+      }),
+    );
+  });
+  await late.page.getByRole("button", { name: /^Connect$/i }).click();
+  await late.page.getByText(/MetaMask|Injected/i).first().waitFor({ timeout: 3_000 });
+  check("late-injected wallet is selectable without a page reload", (await late.page.getByRole("link", { name: /Open in MetaMask/ }).count()) === 0);
+  check("no page errors after wallet injection", late.errors.length === 0, late.errors.slice(0, 2).join(" | "));
+  await late.ctx.close();
 }
 
 async function trySample(browser: Browser) {

@@ -2,13 +2,39 @@
 
 import "@rainbow-me/rainbowkit/styles.css";
 import { RainbowKitProvider, darkTheme } from "@rainbow-me/rainbowkit";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { WagmiProvider } from "wagmi";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useAccount, WagmiProvider } from "wagmi";
 import { NetworkProvider, useNetwork } from "@/lib/network";
 import { wagmiConfig } from "@/lib/wagmi";
 
 const theme = darkTheme({ accentColor: "#0257FF", borderRadius: "medium" });
+const walletReadQueries = new Set(["readContract", "readContracts", "balance", "vault-events", "vault-activity", "vault-owner"]);
+
+function WalletQuerySync() {
+  const { address, chainId, isConnected } = useAccount();
+  const client = useQueryClient();
+  const previous = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isConnected || !address) {
+      previous.current = null;
+      return;
+    }
+
+    const identity = `${address.toLowerCase()}:${chainId ?? ""}`;
+    if (previous.current !== identity) {
+      previous.current = identity;
+      void client.invalidateQueries({
+        predicate: (query) =>
+          typeof query.queryKey[0] === "string" &&
+          walletReadQueries.has(query.queryKey[0]),
+      });
+    }
+  }, [address, chainId, client, isConnected]);
+
+  return null;
+}
 
 /** Connect the wallet straight to the network picked in the header, not always the first one. */
 function RainbowKit({ children }: { children: ReactNode }) {
@@ -21,11 +47,24 @@ function RainbowKit({ children }: { children: ReactNode }) {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
-  // One quick retry, then say what's wrong (the RPC transport already retries on its own).
-  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 1500 } } }));
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: 1,
+            retryDelay: 500,
+            staleTime: 3_000,
+            refetchOnWindowFocus: true,
+            refetchOnReconnect: true,
+          },
+        },
+      }),
+  );
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
+        <WalletQuerySync />
         <NetworkProvider>
           <RainbowKit>{children}</RainbowKit>
         </NetworkProvider>
