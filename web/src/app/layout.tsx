@@ -18,6 +18,7 @@ export const metadata: Metadata = {
   title: { default: "QAgent", template: "%s · QAgent" },
   description: "An AI payments agent with on-chain rules, and offline vouchers merchants can trust. tUSD8 on QDay Aevum testnet.",
   applicationName: "QAgent",
+  icons: { icon: "/icon.svg" },
   appleWebApp: { capable: true, title: "QAgent", statusBarStyle: "black-translucent" },
 };
 

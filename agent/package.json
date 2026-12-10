@@ -16,10 +16,15 @@
     "typecheck": "tsc --noEmit",
     "attack": "tsx scripts/attack-ai.ts",
     "proofs": "tsx scripts/onchain-proofs.ts",
-    "load": "tsx scripts/load-test.ts"
+    "load": "tsx scripts/load-test.ts",
+    "pq:keygen": "tsx scripts/pq-keygen.ts",
+    "pq:keygen:qday": "tsx scripts/pq-keygen-qday.ts",
+    "pq:verify": "tsx scripts/verify-pq-seal.ts"
   },
   "dependencies": {
     "@aevum-kit/aevum": "workspace:*",
+    "@noble/post-quantum": "0.8.0",
+    "@qorechain/pqc": "0.2.3",
     "viem": "2.57.12"
   },
   "devDependencies": {

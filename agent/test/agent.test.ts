@@ -8,6 +8,14 @@ import { extractInvoice, parseByRules, validate } from "../src/extract";
 import { aiBaseUrl, redFlags, validatePlan } from "@aevum-kit/aevum";
 import { checkSignRequest, payDigest, remoteSigner, SignerRefused } from "../src/signer";
 import signerWorker from "../src/signer-worker";
+import {
+  verifyAuditProof,
+  verifyAuditSignature,
+  verifyQDayAuditSeal,
+  type AuditProof,
+  type PqAuditSeal,
+  type QDayPqAuditSeal,
+} from "../src/pq-seal";
 import { addr, clients, deploy, KEYS, memoryDb, startAnvil } from "./helpers";
 
 const SUPPLIER = "Adebayo Foods Ltd";
@@ -262,6 +270,54 @@ describe("daemon against a local chain", () => {
     for (const kind of ["READ", "POLICY", "SIGN", "EXEC", "BLOCK", "APPROVAL"]) {
       assert.ok(ev.log.some((l) => l.kind === kind), `log has ${kind}`);
     }
+  });
+
+  it("publishes verifiable ML-DSA-65 seals and Merkle witnesses from evidence and logs", async () => {
+    const sealedEnv = {
+      ...env,
+      PQ_ML_DSA65_SEED: `0x${"07".repeat(32)}`,
+      PQ_ML_DSA87_SEED: `0x${"09".repeat(32)}`,
+      PQ_ML_DSA87_ACCOUNT: addr(KEYS.owner),
+      PQ_RECEIPT_VERIFIER_ADDRESS: addr(KEYS.owner),
+    };
+    const evidenceResponse = await handle(new Request("http://agent/api/evidence"), sealedEnv);
+    assert.equal(evidenceResponse.status, 200);
+    const evidence = (await evidenceResponse.json()) as {
+      auditSeal: PqAuditSeal;
+      invoices: { invoiceHash: string; auditProof: AuditProof }[];
+      log: { auditProof: AuditProof }[];
+      redTeam: { attempts: { auditProof: AuditProof }[] };
+      qdayAuditSeal: QDayPqAuditSeal;
+    };
+
+    assert.equal(evidence.auditSeal.verificationStatus, "verified");
+    assert.equal(verifyAuditSignature(evidence.auditSeal), true);
+    assert.equal(evidence.qdayAuditSeal.signatureVerified, true);
+    assert.equal(verifyQDayAuditSeal(evidence.qdayAuditSeal), true);
+    assert.equal(evidence.qdayAuditSeal.identityStatus, "precompile-unavailable");
+    assert.equal(evidence.qdayAuditSeal.anchorReady, false);
+    assert.ok(evidence.invoices.length > 0);
+    assert.equal(await verifyAuditProof(evidence.invoices[0].auditProof, evidence.auditSeal.root), true);
+    assert.equal(await verifyAuditProof(evidence.log[0].auditProof, evidence.auditSeal.root), true);
+    assert.equal(evidence.redTeam.attempts.length, 16);
+    assert.equal(await verifyAuditProof(evidence.redTeam.attempts[0].auditProof, evidence.auditSeal.root), true);
+
+    const legacyLogResponse = await handle(new Request("http://agent/api/log?limit=1"), sealedEnv);
+    const legacyRows = (await legacyLogResponse.json()) as { auditRoot: string; auditProof: AuditProof }[];
+    assert.equal(legacyRows.length, 1);
+    assert.equal(legacyRows[0].auditRoot, evidence.auditSeal.root);
+    assert.equal(await verifyAuditProof(legacyRows[0].auditProof, evidence.auditSeal.root), true);
+
+    const sealedLogResponse = await handle(new Request("http://agent/api/log?limit=1&sealed=1"), sealedEnv);
+    const sealedLog = (await sealedLogResponse.json()) as {
+      auditSeal: PqAuditSeal;
+      qdayAuditSeal: QDayPqAuditSeal;
+      rows: { auditProof: AuditProof }[];
+    };
+    assert.equal(sealedLog.auditSeal.signature, evidence.auditSeal.signature);
+    assert.equal(sealedLog.qdayAuditSeal.signature, evidence.qdayAuditSeal.signature);
+    assert.equal(sealedLog.rows.length, 1);
+    assert.equal(await verifyAuditProof(sealedLog.rows[0].auditProof, sealedLog.auditSeal.root), true);
   });
 
   it("pays through the real signer Worker over a service binding, with no public URL", async () => {

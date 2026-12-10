@@ -91,9 +91,29 @@ main.shell { padding-top: 48px; padding-bottom: 72px; display: flex; flex-direct
 
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px; }
 .page-head > div:first-child { max-width: 660px; }
+.app-error { min-height: 60vh; justify-content: center; }
+.app-error h1 { max-width: 18ch; }
+.app-error .row { margin-top: 20px; gap: 10px; }
 .eyebrow { margin: 0 0 10px; font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--eyebrow); }
 h1 { font-size: clamp(32px, 5vw, 44px); line-height: 1.08; letter-spacing: -0.02em; font-weight: 700; }
 .lede { margin-top: 14px; color: var(--text-muted); font-size: 17px; max-width: 60ch; }
+.network-status { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--text-muted); font-size: 13px; }
+.network-status-dot { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); }
+.network-status.connected { color: var(--good); }
+.network-status.connected .network-status-dot { background: var(--good); box-shadow: 0 0 0 3px var(--good-bg); }
+.network-status.unavailable, .network-status.wrong-chain { color: var(--warn); }
+.network-status.unavailable .network-status-dot, .network-status.wrong-chain .network-status-dot { background: var(--warn); }
+.demo-skeleton { display: flex; flex-direction: column; gap: 12px; }
+.demo-skeleton > .faint { font-size: 13px; }
+.skeleton-line, .skeleton-panel { display: block; overflow: hidden; position: relative; border-radius: 8px; background: var(--surface-2); }
+.skeleton-line { width: min(100%, 520px); height: 14px; }
+.skeleton-line.skeleton-heading { width: min(72%, 360px); height: 22px; }
+.skeleton-line.short { width: min(45%, 240px); }
+.skeleton-panel { width: 100%; height: 92px; }
+.skeleton-line::after, .skeleton-panel::after { position: absolute; inset: 0; content: ""; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.07), transparent); animation: skeleton-shimmer 1.4s infinite; }
+.result-skeleton { min-height: 180px; }
+@keyframes skeleton-shimmer { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .skeleton-line::after, .skeleton-panel::after { animation: none; } }
 
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start; }
 .row { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
@@ -569,10 +589,128 @@ body { min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
 .alerts-box { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; }
 
 /* Proof & red-team scorecard (components/ProofScorecard.tsx): wraps on phones, no sideways scroll. */
+.audit-seal-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
+.audit-seal-banner .mono { overflow-wrap: anywhere; }
 .card ul.scorecard-list { list-style: none; padding: 0; margin: 14px 0 0; gap: 0; }
 .scorecard-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
 .scorecard-list li > .muted { overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 640px) {
   .scorecard-list li { grid-template-columns: 1fr auto; }
   .scorecard-list li > .muted { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* ── Hackathon judge path ── */
+.hero-banner {
+  display: grid;
+  gap: 24px;
+  padding: clamp(24px, 5vw, 56px);
+  border: 1px solid #26446d;
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse at 82% 12%, rgba(2, 87, 255, 0.22), transparent 46%),
+    linear-gradient(135deg, #121a2c, #15171c 70%);
+}
+.hero-copy { max-width: 920px; }
+.hero-banner h1 { max-width: 18ch; font-size: clamp(34px, 5.6vw, 60px); line-height: 1.02; }
+.hero-banner .lede { max-width: 62ch; font-size: clamp(16px, 2vw, 19px); }
+.hero-ctas { display: flex; flex-wrap: wrap; gap: 12px; }
+.hero-ctas .btn { flex: 1 1 310px; }
+.hero-ctas .btn.secondary { border-color: var(--line-strong); background: var(--surface-2); color: var(--text); }
+.hero-stats .stat { border-color: #293142; background: linear-gradient(145deg, var(--surface-2), var(--surface)); }
+.hero-stats .stat .value { font-size: clamp(19px, 2.4vw, 26px); }
+
+.attack-card, .offline-card, .offline-anchor { scroll-margin-top: 24px; }
+.attack-pipeline {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 20px 0;
+  padding: 0;
+}
+.attack-pipeline li {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.attack-pipeline li + li::before {
+  content: "→";
+  position: absolute;
+  left: -20px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-faint);
+}
+.attack-step-number {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.attack-pipeline li > span:last-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.attack-pipeline strong { font-size: 14px; }
+.attack-pipeline small { color: var(--text-faint); overflow-wrap: anywhere; }
+.attack-pipeline li.done .attack-step-number { color: var(--good); border-color: var(--good-line); background: var(--good-chip); }
+.attack-pipeline li.active { border-color: var(--focus); }
+.attack-pipeline li.blocked { border-color: var(--bad); background: var(--bad-bg); }
+.attack-pipeline li.blocked .attack-step-number { color: var(--bad); border-color: var(--bad); }
+.attack-pipeline li.unavailable { border-color: var(--warn); background: var(--warn-bg); }
+.attack-pipeline li.unavailable .attack-step-number { color: var(--warn); border-color: var(--warn); }
+.attack-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.attack-presets .btn { flex: 1 1 260px; justify-content: flex-start; text-align: left; white-space: normal; }
+.revert-proof {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--bad-line);
+  border-radius: 10px;
+  background: var(--bad-bg);
+}
+.revert-proof > span { color: var(--text-muted); font-size: 13px; }
+.revert-proof a { font-weight: 600; }
+
+.airplane-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 16px 0 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--good-line);
+  border-radius: 12px;
+  background: var(--good-bg);
+}
+.airplane-bar.disconnected { border-color: var(--warn-line); background: var(--warn-bg); }
+.airplane-toggle { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; cursor: pointer; }
+.airplane-toggle input { width: 20px; height: 20px; accent-color: var(--warn); }
+.airplane-status { color: var(--good); font-size: 11px; letter-spacing: 0.08em; }
+.airplane-bar.disconnected .airplane-status { color: var(--warn); }
+.airplane-bar p { grid-column: 1 / -1; color: var(--text-muted); font-size: 13px; }
+.accepted-queue { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.accepted-queue h3 { font-size: 15px; }
+.accepted-item { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.accepted-item-head { display: flex; justify-content: space-between; gap: 10px; }
+.accepted-item .err { font-size: 13px; }
+
+@media (max-width: 640px) {
+  .hero-banner { gap: 18px; padding: 22px 18px; border-radius: 14px; }
+  .hero-banner h1 { font-size: clamp(32px, 10vw, 44px); }
+  .hero-ctas { display: grid; }
+  .hero-ctas .btn { width: 100%; }
+  .attack-pipeline { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .attack-pipeline li + li::before { content: "↓"; top: -17px; left: 50%; transform: translateX(-50%); }
+  .airplane-bar { grid-template-columns: minmax(0, 1fr); }
+  .airplane-status { justify-self: start; }
 }

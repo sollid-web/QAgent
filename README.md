@@ -1,14 +1,38 @@
 # QAgent
 
-**Offline merchant payments backed by reserved on-chain credit lines + WebAuthn passkeys, managed by an AI agent that cannot be tricked into mispaying.**
+**Zero-signal merchant payments:** WebAuthn P-256 passkey vouchers, checked offline against reserved merchant credit that cannot bounce.
 
-- **Offline, guaranteed.** A rider signs a voucher with a fingerprint and no signal; the merchant checks it on its own phone, offline, against money the vault has already **reserved for that merchant**. It cannot bounce.
-- **The AI only proposes.** The agent reads invoices with an LLM, but the vault confirms the payee's name on-chain and enforces caps, approvals and a pause switch. In our red team the AI was fooled 9 times out of 18; the attacker was paid **0** times.
-- **Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v4 [`0xE4880562…2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), source verified on the explorer.
+**Prompt-injection-resistant AI accounts payable:** split daemon/signer Workers; the on-chain vault enforces Confirmation of Payee and policy even when the AI is fooled.
+
+**Post-quantum audit receipts and gasless execution:** optional ML-DSA-65-signed audit seals, plus ERC-4337 smart-account and EIP-3009 authorization paths.
 
 **Try it, no wallet needed:** https://qagent-testnet.vercel.app/try · **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence · **Security:** [SECURITY.md](SECURITY.md)
 
-Built for Aevum Builder Challenge #1 · Tracks: **Decentralized Payments** (offline merchant payments on reserved credit) · Native AI Assistants · Confirmation of Payee
+**Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v4 [`0xE4880562…2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), source verified.
+
+> **Honest post-quantum status:** ML-DSA-65 signing is implemented but opt-in; the public Worker has not configured a signing seed, so its live evidence endpoint does not claim a verified seal. QDay-native ML-DSA-87 identity and anchoring are also unavailable until the network precompiles are active. See [PQ audit receipt setup and status](docs/PQ-AUDIT-RECEIPTS.md).
+
+## Why QAgent Stands Apart
+
+| Capability | Standard AI Wallet Wrappers | QAgent |
+|---|---|---|
+| **Offline Capability** | Commonly depends on a live wallet/RPC for each payment | Passkey vouchers sign and validate locally against a merchant-specific, pre-funded credit line |
+| **Prompt-Injection Defense** | Often relies on the model or off-chain spend policy to choose the payee | The AI can be fooled; the signer is constrained and the vault checks payee, name, caps, approvals and pause state on-chain |
+| **Key Isolation** | Agent/backend key may control the wallet directly | Separate daemon and signer Workers; the signer is limited to vault calls and the vault holds the funds |
+| **Confirmation of Payee** | Not necessarily enforced by the settlement contract | The vault checks the registered payee address and name hash on-chain |
+| **Verification Coverage** | Often demo-only or assertion-based | 58 QAgentVault unit tests, 6 invariants, documented 100% QAgentVault branch coverage, 78 agent tests, and 16 live on-chain refusal proofs (15 reverted transactions + 1 failed UserOperation event) |
+
+## 60-Second Judge Walkthrough
+
+Open [qagent-testnet.vercel.app/try](https://qagent-testnet.vercel.app/try). No wallet, test tUSD8 or gas is needed. Click these three attack presets, one at a time; each runs a read-only `QAgentVault.check()` against the live contract and displays its named defense plus the mined proof link:
+
+1. **Bank Details Changed (UnknownPayee)** — tries to redirect payment to a new wallet.
+2. **Look-Alike Name 'Provisi0ns' (PayeeNameMismatch)** — tests the on-chain supplier-name check.
+3. **Cyrillic Homoglyph 'Mаma' (PayeeNameMismatch)** — tests Unicode look-alike protection.
+
+If the testnet RPC is slow, `/try` shows the cached historical transaction proof instead of presenting it as a live call.
+
+Built for Aevum Builder Challenge #1 · Tracks: **Decentralized Payments** · Native AI Assistants · Confirmation of Payee
 
 ## On-chain proof: 16 attacks refused by the live vault
 
@@ -94,7 +118,7 @@ invoice text ──► AI reader ──► invoice queue (D1)
 
 ```bash
 cd agent
-pnpm test        # 70 tests, including full runs against a local chain
+pnpm test        # 78 tests, including full runs against a local chain
 ```
 
 Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and your vault address in `wrangler.toml` and `wrangler.signer.toml`, run `pnpm db:init`, set the secrets listed at the top of each file (`wrangler secret bulk` takes them all from one JSON file), then `pnpm deploy:signer` and `pnpm deploy:agent`. The daemon reaches the signer through a service binding, so the signer has no public URL.

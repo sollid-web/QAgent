@@ -31,12 +31,22 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
     initialData: initial ?? undefined,
     initialDataUpdatedAt: at,
     queryFn: async () => {
-      const res = await fetch(`${agentUrl}/api/evidence`);
+      const res = await fetch(`${agentUrl}/api/evidence`, { signal: AbortSignal.timeout(7_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return (await res.json()) as Evidence;
     },
   });
   const e = q.data;
+  const seal = e?.auditSeal;
+  const sealVerified = seal?.verificationStatus === "verified" && seal.verified && Boolean(seal.publicKey && seal.signature);
+  const qdaySeal = e?.qdayAuditSeal;
+  const qdayTone = qdaySeal?.anchorReady
+    ? "good"
+    : qdaySeal?.identityStatus === "not-configured" ||
+        qdaySeal?.identityStatus === "precompile-unavailable" ||
+        qdaySeal?.identityStatus === "signature-not-configured"
+      ? "warn"
+      : "bad";
 
   const paid = (e?.invoices ?? []).filter((i) => i.status === "paid" && i.tx_hash);
   const refused = (e?.invoices ?? []).filter((i) => i.status === "blocked" || i.status === "rejected");
@@ -63,6 +73,27 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
         Live from the agent&apos;s evidence bundle. Every hash opens on the Aevum testnet explorer.
         {e?.generatedAt && <span className="faint"> Updated {new Date(e.generatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC.</span>}
       </p>
+      {q.isError && e && <p className="faint" role="status">Live evidence refresh failed; showing the last cached proof bundle.</p>}
+
+      <div className="audit-seal-banner" role="status">
+        <span className={`status-pill ${sealVerified ? "good" : seal?.verificationStatus === "unconfigured" ? "warn" : "bad"}`}>
+          {sealVerified
+            ? "Quantum-Safe Audit Seal (ML-DSA-65 Verified)"
+            : seal?.verificationStatus === "unconfigured"
+              ? "Quantum-Safe Audit Seal (ML-DSA-65 Not Configured)"
+              : "Quantum-Safe Audit Seal (Unavailable or Unverified)"}
+        </span>
+        {seal?.root && <span className="mono faint" title={seal.root}>SHA-256 root {short(seal.root)}</span>}
+        {seal?.keyFingerprint && <span className="mono faint">Key {seal.keyFingerprint}</span>}
+        {qdaySeal && (
+          <>
+            <span className={`status-pill ${qdayTone}`}>
+              QDay ML-DSA-87: {qdaySeal.anchorReady ? "identity verified; ready to anchor" : qdaySeal.identityStatus.replaceAll("-", " ")}
+            </span>
+            {qdaySeal.keyFingerprint && <span className="mono faint">QDay key {qdaySeal.keyFingerprint}</span>}
+          </>
+        )}
+      </div>
 
       <div className="stats" aria-label="Scorecard">
         <div className="stat">

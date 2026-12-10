@@ -6,6 +6,56 @@
 import { ONCHAIN_PROOFS } from "@aevum-kit/aevum";
 
 /** The agent's GET /api/evidence (agent/src/index.ts). Every field optional where the agent can fail to fill it. */
+export type AuditProof = {
+  record: { type: "decision" | "invoice" | "revert"; id: string; data: Record<string, string | number | boolean | null> };
+  leafHash: string;
+  path: { side: "left" | "right"; hash: string }[];
+};
+
+export type PqAuditSeal = {
+  version: 1;
+  algorithm: "ML-DSA-65";
+  hash: "SHA-256";
+  chainId: number;
+  vault: string;
+  root: string;
+  leafCount: number;
+  message: string;
+  publicKey: string | null;
+  signature: string | null;
+  keyFingerprint: string | null;
+  verified: boolean;
+  verificationStatus: "verified" | "unconfigured";
+};
+
+export type QDayPqAuditSeal = {
+  version: 1;
+  algorithm: "ML-DSA-87";
+  hash: "SHA-256";
+  chainId: number;
+  account: string | null;
+  verifier: string | null;
+  vault: string;
+  root: string;
+  leafCount: number;
+  message: string | null;
+  publicKey: string | null;
+  signature: string | null;
+  keyFingerprint: string | null;
+  signatureVerified: boolean;
+  identityStatus:
+    | "not-configured"
+    | "precompile-unavailable"
+    | "key-not-registered"
+    | "unsupported-algorithm"
+    | "possession-unproven"
+    | "registered-key-mismatch"
+    | "signature-not-configured"
+    | "precompile-rejected-signature"
+    | "ready";
+  anchorReady: boolean;
+};
+
 export type Evidence = {
   generatedAt: string;
   network: { name: string; chainId: number };
@@ -19,10 +69,12 @@ export type Evidence = {
   };
   vaultUrl: string;
   daemon: { n: number; first: number | null; last: number | null } | null;
-  invoices: { ref: string; payee_name: string; amount: string; status: string; reason: string | null; tx_hash: string | null; updated_at: number }[];
+  invoices: { id: number; ref: string; ref_hash: string; invoiceHash: string; auditProof: AuditProof; payee_name: string; amount: string; status: string; reason: string | null; tx_hash: string | null; updated_at: number }[];
   managedLines: { merchant: string; label: string | null; target: string; active: number }[];
   voucherRedemptions: { tx_hash: string; merchant: string; line_id: number; amount: string; ts: number }[];
-  log: { ts: number; kind: string; title: string; detail: string | null; tx_hash: string | null }[];
+  log: { id: number; ts: number; kind: string; title: string; detail: string | null; tx_hash: string | null; auditProof: AuditProof }[];
+  auditSeal: PqAuditSeal;
+  qdayAuditSeal?: QDayPqAuditSeal;
   /** Filled from docs/onchain-proofs.json (agent/scripts/onchain-proofs.ts) by the agent. */
   redTeam?: RedTeamRun;
 };
@@ -33,6 +85,7 @@ export type RedTeamAttempt = {
   refusedWith: string;
   /** A mined transaction that reverted on-chain. */
   tx_hash: string;
+  auditProof?: AuditProof;
 };
 
 export type RedTeamRun = { ranAt: string; attempts: RedTeamAttempt[] };

@@ -221,7 +221,7 @@ export function useAgent<T>(path: string, refetchInterval = 10_000, initial?: { 
     initialData: initial?.data ?? undefined,
     initialDataUpdatedAt: initial?.at,
     queryFn: async (): Promise<T> => {
-      return callJson<T>("agent", `${agentUrl}${path}`);
+      return callJson<T>("agent", `${agentUrl}${path}`, { signal: AbortSignal.timeout(7_000) });
     },
   });
 }

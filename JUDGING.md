@@ -1,10 +1,17 @@
-# QAgent: judging map
+# QAgent: the guarded payment system, not another AI wallet
 
-Where to find the evidence for each criterion of Aevum Builder Challenge #1. Every claim below points to code, a test or something you can open.
+Judges are comparing 99 builds under time pressure. QAgent's edge is that it solves both sides of real-world payments: merchants can accept signed vouchers with no signal, while an AI accounts-payable agent cannot redirect funds just because an invoice fooled its parser. The model proposes; a separately constrained signer and the vault's on-chain rules decide.
 
-**In one line:** an AI agent that pays a business's suppliers in tUSD8 without being able to pay the wrong person, and offline vouchers that merchants can accept with no connection and are **guaranteed** to be paid.
+Every score claim below points to source, tests or a transaction the judge can open.
 
-**Tracks:** **Decentralized Payments** (offline merchant payments backed by reserved credit) · Native AI Assistants · Confirmation of Payee · Invoice Payments
+| Judging criterion | Why QAgent is distinct | Where to verify |
+|---|---|---|
+| **Innovation** | Offline WebAuthn P-256 vouchers against merchant-specific reserved credit, paired with AI accounts payable | [/try](https://qagent-testnet.vercel.app/try), [`QAgentVault`](contracts/src/QAgentVault.sol) |
+| **Technical Execution** | Separate daemon/signer Workers, on-chain Confirmation of Payee, ERC-4337 and EIP-3009 relay paths | [Architecture](README.md#the-agent), [contracts](contracts/src) |
+| **Security** | The AI can be fooled; the vault still refuses unregistered payees, name mismatches, replay and over-limit payments | [16 live refusal proofs](#attacks-sent-to-the-live-vault-as-real-transactions), [SECURITY.md](SECURITY.md) |
+| **Real-World Impact** | A rider can pay and a merchant can validate offline without giving either a wallet that controls the business treasury | [Offline voucher flow](README.md#offline-vouchers-merchants-can-trust) |
+
+**Tracks:** **Decentralized Payments** · Native AI Assistants · Confirmation of Payee · Invoice Payments
 
 | | |
 |---|---|
@@ -14,6 +21,18 @@ Where to find the evidence for each criterion of Aevum Builder Challenge #1. Eve
 | Demo video | _added at submission_ |
 | Vault on Aevum testnet | v4, **source verified on the explorer**: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · history: v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
+
+Before judging, run `./scripts/judge-preflight.sh`. It is read-only, needs no wallet or admin token, and exits nonzero if it finds an unhealthy heartbeat, stale unapproved invoice, missing vault state, or unverifiable explorer proof. Resolve any flagged invoice in the owner dashboard.
+
+### 60-second judge walkthrough
+
+Open [qagent-testnet.vercel.app/try](https://qagent-testnet.vercel.app/try), with no wallet or test tokens. Click each of these three presets; every click runs a read-only `QAgentVault.check()` and displays the named guard plus its historical explorer proof:
+
+1. **Bank Details Changed (UnknownPayee)**
+2. **Look-Alike Name 'Provisi0ns' (PayeeNameMismatch)**
+3. **Cyrillic Homoglyph 'Mаma' (PayeeNameMismatch)**
+
+If the testnet RPC is unavailable, the page labels and shows the cached mined proof rather than passing it off as a live check.
 
 ### Red team against the live AI and vault
 
@@ -121,7 +140,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 
 ## Technical quality and platform integration (15)
 
-- **Tests:** 58 vault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 70 agent tests including full runs against a local chain with the real contract; 121 Foundry tests in all, including `QAgentSessionAccount`. [Testing](SECURITY.md#testing)
+- **Tests:** 58 QAgentVault unit tests with **100% branch coverage**; 6 invariants over 128,000 random calls each; 78 agent tests including local-chain runs; 127 local Foundry tests in all, including the PQ verifier, plus 3 Aevum fork tests. [Testing](SECURITY.md#testing)
 - **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
 - **Every line is open source.** Contracts, agent, signer, web app and scripts are all in this repository, with no prebuilt binaries.
 - **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.

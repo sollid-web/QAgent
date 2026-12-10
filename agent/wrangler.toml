@@ -1,5 +1,7 @@
 # QAgent daemon. Secrets (set with `wrangler secret put NAME`):
-#   ADMIN_TOKEN, DAEMON_SECRET, SIGNER_TOKEN, and optionally AI_API_KEY (Grok, Groq, OpenAI) or ANTHROPIC_API_KEY
+#   ADMIN_TOKEN, DAEMON_SECRET, SIGNER_TOKEN, PQ_ML_DSA65_SEED, PQ_ML_DSA87_SEED,
+#   and optionally AI_API_KEY or ANTHROPIC_API_KEY.
+# Public configuration vars: PQ_ML_DSA87_ACCOUNT and PQ_RECEIPT_VERIFIER_ADDRESS.
 name = "qagent"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"

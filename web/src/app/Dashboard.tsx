@@ -1,6 +1,7 @@
 "use client";
 
 import { TxLink } from "@/components/TxSheet";
+import { QDayConnectionStatus } from "@/components/QDayConnectionStatus";
 import { AskBar } from "@/components/AskBar";
 import { plainText, plainTitle, STEP } from "@/lib/plain";
 import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
@@ -13,6 +14,7 @@ import { ErrorNote } from "@/components/ErrorNote";
 import { OwnerAlerts } from "@/components/OwnerAlerts";
 import { ProofScorecard } from "@/components/ProofScorecard";
 import type { Initial } from "@/lib/initial";
+import { AI_REDTEAM, REVERTED_ATTACKS } from "@/lib/proofs";
 import {
   ago,
   fmt,
@@ -65,10 +67,20 @@ export function Dashboard({ initial }: { initial: Initial }) {
       }),
   };
 
-  if (!v.vault) {
-    return (
-      <main className="shell">
-        <Head />
+  const vaultBalance = v.free !== undefined && v.reserved !== undefined ? v.free + v.reserved : undefined;
+  return (
+    <main className="shell">
+      <Head />
+      <section className="stats hero-stats" aria-label="QAgent proof at a glance">
+        <Stat label="Vault balance" value={fmt(vaultBalance)} unit="tUSD8" />
+        <Stat label="Reserved credit" value={fmt(v.reserved)} unit="tUSD8" />
+        <Stat label="Attacks blocked" value={`${REVERTED_ATTACKS.length}/${REVERTED_ATTACKS.length}`} unit="mined reverts" tone="ok" />
+        <Stat label="Attacker payouts" value={AI_REDTEAM.attackerPaid.toFixed(2)} unit="tUSD8" tone="ok" />
+      </section>
+      <AskBar />
+      <StartHere />
+
+      {!v.vault ? (
         <div className="card info">
           <h2>No vault on {v.net.label} yet</h2>
           <p className="sub">
@@ -76,69 +88,79 @@ export function Dashboard({ initial }: { initial: Initial }) {
             <Link href="/docs">Docs</Link> page has the commands.
           </p>
         </div>
-      </main>
-    );
-  }
-
-  return (
-    <main className="shell">
-      <Head />
-      <AskBar />
-      <StartHere />
-
-      <div className="section-head" id="dashboard">
-        <p className="eyebrow">Owner dashboard</p>
-        <h2>The business&apos;s vault, live</h2>
-      </div>
-      <section className="stats" aria-label="Vault">
-        <Stat label="Available to the agent" value={fmt(v.free)} unit="tUSD8" />
-        <Stat label="Reserved for vouchers" value={fmt(v.reserved)} unit="tUSD8" />
-        <Stat label="Agent spent today" value={fmt(v.spentToday)} unit={`/ ${fmt(v.policy?.dailyCap, 0)}`} />
-        <Stat
-          label="Agent payments"
-          value={v.paused === undefined ? "—" : v.paused ? "Paused" : "Active"}
-          tone={v.paused ? "bad" : "ok"}
-        />
-        <Stat
-          label="The agent"
-          value={!agentUrl ? "Not connected" : status.data ? (status.data.running ? "Working" : "Stopped") : status.isError ? "Unreachable" : "…"}
-          unit={status.data?.lastTickSecondsAgo != null ? `checked ${status.data.lastTickSecondsAgo}s ago` : ""}
-          tone={status.data?.running ? "ok" : "bad"}
-        />
-      </section>
-
-      <div className="grid-2">
-        <div className="stack">
-          <Feed initial={{ data: initial.log, at: initial.at }} />
-          <AddInvoice />
-        </div>
-        <div className="stack">
-          <Approvals count={v.requestCount} isOwner={isOwner} />
-          <div className="card">
-            <h2>Emergency stop</h2>
-            <p className="sub">
-              Pausing freezes agent payments on-chain, even if the agent&apos;s server or signer is compromised. Vouchers already issued still
-              redeem: merchants rely on that.
-            </p>
-            {isOwner ? (
-              <button
-                type="button"
-                className={`btn ${v.paused ? "" : "warn"}`}
-                disabled={Boolean(act.busy)}
-                onClick={() => act.send("pause", "setPaused", [!v.paused])}
-              >
-                {act.busy === "pause" ? "Confirm in your wallet…" : v.paused ? "Resume agent payments" : "Pause agent payments"}
-              </button>
-            ) : (
-              <p className="faint">Connect the owner wallet ({v.owner ? short(v.owner) : "…"}) to pause or approve.</p>
-            )}
-            <ErrorNote error={act.error} action={act.errorAction} />
+      ) : (
+        <>
+          <div className="section-head" id="dashboard">
+            <p className="eyebrow">Owner dashboard</p>
+            <h2>The business&apos;s vault, live</h2>
           </div>
-          <Policy policy={v.policy} />
-        </div>
-      </div>
+          <section className="stats" aria-label="Vault operations">
+            <Stat label="Available to the agent" value={fmt(v.free)} unit="tUSD8" />
+            <Stat label="Reserved for vouchers" value={fmt(v.reserved)} unit="tUSD8" />
+            <Stat label="Agent spent today" value={fmt(v.spentToday)} unit={`/ ${fmt(v.policy?.dailyCap, 0)}`} />
+            <Stat
+              label="Agent payments"
+              value={v.paused === undefined ? "—" : v.paused ? "Paused" : "Active"}
+              tone={v.paused ? "bad" : "ok"}
+            />
+            <Stat
+              label="The agent"
+              value={
+                !agentUrl
+                  ? "Not connected"
+                  : status.isError
+                    ? status.data
+                      ? "Last known state"
+                      : "Unreachable"
+                    : status.data
+                      ? status.data.running
+                        ? "Working"
+                        : "Stopped"
+                      : "Connecting"
+              }
+              unit={
+                status.data?.lastTickSecondsAgo != null
+                  ? `${status.isError ? "last seen " : "checked "}${status.data.lastTickSecondsAgo}s ago`
+                  : ""
+              }
+              tone={!status.isError && status.data?.running ? "ok" : "bad"}
+            />
+          </section>
 
-      <Invoices initial={{ data: initial.invoices, at: initial.at }} />
+          <div className="grid-2">
+            <div className="stack">
+              <Feed initial={{ data: initial.log, at: initial.at }} />
+              <AddInvoice />
+            </div>
+            <div className="stack">
+              <Approvals count={v.requestCount} isOwner={isOwner} />
+              <div className="card">
+                <h2>Emergency stop</h2>
+                <p className="sub">
+                  Pausing freezes agent payments on-chain, even if the agent&apos;s server or signer is compromised. Vouchers already issued still
+                  redeem: merchants rely on that.
+                </p>
+                {isOwner ? (
+                  <button
+                    type="button"
+                    className={`btn ${v.paused ? "" : "warn"}`}
+                    disabled={Boolean(act.busy)}
+                    onClick={() => act.send("pause", "setPaused", [!v.paused])}
+                  >
+                    {act.busy === "pause" ? "Confirm in your wallet…" : v.paused ? "Resume agent payments" : "Pause agent payments"}
+                  </button>
+                ) : (
+                  <p className="faint">Connect the owner wallet ({v.owner ? short(v.owner) : "…"}) to pause or approve.</p>
+                )}
+                <ErrorNote error={act.error} action={act.errorAction} />
+              </div>
+              <Policy policy={v.policy} />
+            </div>
+          </div>
+
+          <Invoices initial={{ data: initial.invoices, at: initial.at }} />
+        </>
+      )}
 
       <ProofScorecard initial={initial.evidence} at={initial.at} />
     </main>
@@ -147,16 +169,21 @@ export function Dashboard({ initial }: { initial: Initial }) {
 
 function Head() {
   return (
-    <div className="page-head">
-      <div>
+    <header className="hero-banner">
+      <div className="hero-copy">
         <p className="eyebrow">QAgent · live on QDay Aevum testnet</p>
-        <h1>An AI that can&apos;t pay the wrong person. Payments that work with no signal.</h1>
+        <QDayConnectionStatus />
+        <h1>Zero-Signal Offline Payments &amp; Prompt-Injection-Proof AI Accounts Payable.</h1>
         <p className="lede">
-          The agent reads supplier invoices and pays them in tUSD8, but the vault checks every payment on-chain. Riders pay merchants offline
-          with a fingerprint, from money already set aside for that merchant.
+          Watch a poisoned invoice get blocked by a live on-chain guard, then sign and accept a merchant voucher with the network disconnected.
+          No wallet setup required.
         </p>
       </div>
-    </div>
+      <div className="hero-ctas">
+        <Link className="btn big" href="/try#attack">⚡ Simulate AI Prompt-Injection Attack</Link>
+        <Link className="btn big secondary" href="/try#offline">📴 Test Offline Airplane-Mode Voucher</Link>
+      </div>
+    </header>
   );
 }
 

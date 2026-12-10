@@ -26,6 +26,15 @@ import { notifyOwner, sendPush, subscribe, vapid } from "./push";
 import { humanError } from "./humanize";
 import { localSigner, remoteSigner, type Signer } from "./signer";
 import { DEFAULT_BUNDLER_URL } from "./userop";
+import {
+  createQDayAuditSeal,
+  sealAudit,
+  sha256Hex,
+  type AuditItem,
+  type AuditItemType,
+  type AuditProof,
+  type QDayPqAuditSeal,
+} from "./pq-seal";
 
 export interface Env {
   DB: Database;
@@ -54,6 +63,175 @@ export interface Env {
   /** QAgentSessionAccount the agent pays through in userop mode (allowed as an agent on the vault). */
   SMART_ACCOUNT?: string;
   BUNDLER_URL?: string;
+  /** 32-byte ML-DSA-65 seed, set with `wrangler secret put PQ_ML_DSA65_SEED`. */
+  PQ_ML_DSA65_SEED?: string;
+  /** 32-byte ML-DSA-87 seed registered to PQ_ML_DSA87_ACCOUNT on QDay. */
+  PQ_ML_DSA87_SEED?: string;
+  /** QDay EVM account whose registered ML-DSA-87 key signs receipts. */
+  PQ_ML_DSA87_ACCOUNT?: string;
+  /** Deployed QAgentPQVerifier extension; receipt signatures are bound to this address. */
+  PQ_RECEIPT_VERIFIER_ADDRESS?: string;
+}
+
+const QORE_PQC_ABI = [
+  {
+    type: "function",
+    name: "pqcKeyStatus",
+    stateMutability: "view",
+    inputs: [{ name: "account", type: "address" }],
+    outputs: [
+      { name: "registered", type: "bool" },
+      { name: "algorithmId", type: "uint8" },
+      { name: "pubkey", type: "bytes" },
+      { name: "possessionProven", type: "bool" },
+    ],
+  },
+  {
+    type: "function",
+    name: "pqcVerify",
+    stateMutability: "view",
+    inputs: [
+      { name: "pubkey", type: "bytes" },
+      { name: "signature", type: "bytes" },
+      { name: "message", type: "bytes" },
+    ],
+    outputs: [{ name: "valid", type: "bool" }],
+  },
+] as const;
+const QORE_PQC_VERIFY = "0x0000000000000000000000000000000000000a01";
+const QORE_PQC_KEY_STATUS = "0x0000000000000000000000000000000000000a02";
+
+type AuditLogRow = {
+  id: number;
+  ts: number;
+  kind: string;
+  title: string;
+  detail: string;
+  invoice_id: number | null;
+  tx_hash: string | null;
+};
+
+async function buildAuditSnapshot(env: Env, invoices: InvoiceRow[], logs: AuditLogRow[]) {
+  const invoiceHashes = new Map<number, `0x${string}`>();
+  const items: AuditItem[] = [];
+
+  for (const invoice of invoices) {
+    const invoiceHash = await sha256Hex(invoice.raw_text);
+    invoiceHashes.set(invoice.id, invoiceHash);
+    items.push({
+      type: "invoice",
+      id: String(invoice.id),
+      data: {
+        ref: invoice.ref,
+        refHash: invoice.ref_hash,
+        invoiceHash,
+        payeeName: invoice.payee_name,
+        payeeAddress: invoice.payee_address,
+        amount: invoice.amount,
+        dueAt: invoice.due_at,
+        status: invoice.status,
+        reason: invoice.reason,
+        source: invoice.source,
+        txHash: invoice.tx_hash,
+        requestId: invoice.request_id,
+        digest: invoice.digest,
+        createdAt: invoice.created_at,
+        updatedAt: invoice.updated_at,
+      },
+    });
+  }
+
+  for (const row of logs) {
+    items.push({
+      type: "decision",
+      id: String(row.id),
+      data: {
+        ts: row.ts,
+        kind: row.kind,
+        title: row.title,
+        detail: row.detail,
+        invoiceId: row.invoice_id,
+        txHash: row.tx_hash,
+      },
+    });
+  }
+
+  for (const attempt of ONCHAIN_PROOFS.attempts) {
+    items.push({
+      type: "revert",
+      id: attempt.tx_hash.toLowerCase(),
+      data: { attack: attempt.attack, refusedWith: attempt.refusedWith, txHash: attempt.tx_hash, group: attempt.group },
+    });
+  }
+
+  const sealed = await sealAudit(items, {
+    chainId: Number(env.CHAIN_ID),
+    vault: env.VAULT_ADDRESS,
+    seed: env.PQ_ML_DSA65_SEED,
+  });
+  const qdaySeal = await createQDayAuditSeal({
+    chainId: Number(env.CHAIN_ID),
+    account: env.PQ_ML_DSA87_ACCOUNT,
+    verifier: env.PQ_RECEIPT_VERIFIER_ADDRESS,
+    vault: env.VAULT_ADDRESS,
+    root: sealed.seal.root,
+    leafCount: items.length,
+    seed: env.PQ_ML_DSA87_SEED,
+  });
+  return { ...sealed, qdayAuditSeal: await checkQDayIdentity(env, qdaySeal), invoiceHashes };
+}
+
+async function checkQDayIdentity(env: Env, seal: QDayPqAuditSeal): Promise<QDayPqAuditSeal> {
+  if (!seal.account) return seal;
+
+  let identity: readonly [boolean, number, `0x${string}`, boolean];
+  try {
+    identity = await client(env).readContract({
+      address: QORE_PQC_KEY_STATUS as Address,
+      abi: QORE_PQC_ABI,
+      functionName: "pqcKeyStatus",
+      args: [seal.account as Address],
+    }) as typeof identity;
+  } catch {
+    return { ...seal, identityStatus: "precompile-unavailable", anchorReady: false };
+  }
+
+  const [registered, algorithmId, registeredKey, possessionProven] = identity;
+  if (!registered) return { ...seal, identityStatus: "key-not-registered", anchorReady: false };
+  if (algorithmId !== 1) return { ...seal, identityStatus: "unsupported-algorithm", anchorReady: false };
+  if (!possessionProven) return { ...seal, identityStatus: "possession-unproven", anchorReady: false };
+  if (seal.publicKey && registeredKey.toLowerCase() !== seal.publicKey.toLowerCase()) {
+    return { ...seal, identityStatus: "registered-key-mismatch", anchorReady: false };
+  }
+  if (!seal.publicKey || !seal.signature || !seal.message) {
+    return { ...seal, identityStatus: "signature-not-configured", anchorReady: false };
+  }
+
+  try {
+    const valid = await client(env).readContract({
+      address: QORE_PQC_VERIFY as Address,
+      abi: QORE_PQC_ABI,
+      functionName: "pqcVerify",
+      args: [registeredKey, seal.signature, seal.message],
+    });
+    return valid
+      ? { ...seal, identityStatus: "ready", anchorReady: true }
+      : { ...seal, identityStatus: "precompile-rejected-signature", anchorReady: false };
+  } catch {
+    return { ...seal, identityStatus: "precompile-unavailable", anchorReady: false };
+  }
+}
+
+function requireAuditProof(proofs: ReadonlyMap<string, AuditProof>, type: AuditItemType, id: string | number): AuditProof {
+  const proof = proofs.get(`${type}:${id}`);
+  if (!proof) throw new Error(`Missing ${type} audit proof for ${id}`);
+  return proof;
+}
+
+function requireInvoiceHash(hashes: ReadonlyMap<number, `0x${string}`>, id: number): `0x${string}` {
+  const hash = hashes.get(id);
+  if (!hash) throw new Error(`Missing invoice hash for ${id}`);
+  return hash;
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -438,9 +616,28 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   }
 
   if (path === "/api/log" && method === "GET") {
-    const limit = Math.min(Number(url.searchParams.get("limit") ?? 100), 500);
-    const rows = await env.DB.prepare("SELECT * FROM log ORDER BY id DESC LIMIT ?").bind(limit).all();
-    return json(env, rows.results);
+    const requestedLimit = Number(url.searchParams.get("limit") ?? 100);
+    const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(Math.trunc(requestedLimit), 0), 500) : 100;
+    const beforeParam = url.searchParams.get("before");
+    const before = beforeParam === null ? undefined : Number(beforeParam);
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
+      return json(env, { error: "before must be a positive log id" }, 400);
+    }
+    const [logs, invoices] = await Promise.all([
+      env.DB.prepare("SELECT id, ts, kind, title, detail, invoice_id, tx_hash FROM log ORDER BY id").all<AuditLogRow>(),
+      env.DB.prepare("SELECT * FROM invoices ORDER BY id").all<InvoiceRow>(),
+    ]);
+    const audit = await buildAuditSnapshot(env, invoices.results, logs.results);
+    const eligible = before === undefined ? logs.results : logs.results.filter((row) => row.id < before);
+    const selected = limit === 0 ? [] : eligible.slice(-limit).reverse();
+    const rows = selected.map((row) => ({
+      ...row,
+      auditRoot: audit.seal.root,
+      auditProof: requireAuditProof(audit.proofs, "decision", row.id),
+    }));
+    return url.searchParams.get("sealed") === "1"
+      ? json(env, { rows, nextBefore: rows.at(-1)?.id ?? null, auditSeal: audit.seal, qdayAuditSeal: audit.qdayAuditSeal })
+      : json(env, rows);
   }
 
   if (path === "/api/invoices" && method === "GET") {
@@ -453,12 +650,14 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   if (path === "/api/evidence" && method === "GET") {
     const explorer = env.EXPLORER_URL ?? "https://explorer-test.qday.info";
     const [invoices, logRows, tickCount, lineTargets, redemptions] = await Promise.all([
-      env.DB.prepare("SELECT ref, payee_name, payee_address, amount, status, reason, tx_hash, request_id, updated_at FROM invoices ORDER BY id").all<InvoiceRow>(),
-      env.DB.prepare("SELECT ts, kind, title, detail, tx_hash FROM log ORDER BY id DESC LIMIT 200").all(),
+      env.DB.prepare("SELECT * FROM invoices ORDER BY id").all<InvoiceRow>(),
+      env.DB.prepare("SELECT id, ts, kind, title, detail, invoice_id, tx_hash FROM log ORDER BY id").all<AuditLogRow>(),
       env.DB.prepare("SELECT COUNT(*) AS n, MIN(ts) AS first, MAX(ts) AS last FROM ticks").first(),
       env.DB.prepare("SELECT merchant, issuer, label, target, refill_below, duration, active FROM line_targets").all<Record<string, string>>(),
       env.DB.prepare("SELECT tx_hash, merchant, voucher_id, line_id, amount, ts FROM voucher_redemptions ORDER BY ts DESC LIMIT 100").all<Record<string, string>>(),
     ]);
+    const audit = await buildAuditSnapshot(env, invoices.results, logRows.results);
+    const visibleLogs = logRows.results.slice(-200).reverse();
     let vault: unknown;
     try {
       vault = await vaultState(env);
@@ -472,8 +671,19 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       vaultUrl: `${explorer}/address/${env.VAULT_ADDRESS}`,
       daemon: tickCount,
       invoices: invoices.results.map((r) => ({
-        ...r,
+        id: r.id,
+        ref: r.ref,
+        ref_hash: r.ref_hash,
+        payee_name: r.payee_name,
+        payee_address: r.payee_address,
         amount: formatUnits(BigInt(r.amount), TUSD8_DECIMALS),
+        status: r.status,
+        reason: r.reason,
+        tx_hash: r.tx_hash,
+        request_id: r.request_id,
+        updated_at: r.updated_at,
+        invoiceHash: requireInvoiceHash(audit.invoiceHashes, r.id),
+        auditProof: requireAuditProof(audit.proofs, "invoice", r.id),
         txUrl: r.tx_hash ? `${explorer}/tx/${r.tx_hash}` : null,
       })),
       managedLines: lineTargets.results.map((r) => ({
@@ -486,13 +696,22 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         amount: formatUnits(BigInt(r.amount), TUSD8_DECIMALS),
         txUrl: `${explorer}/tx/${r.tx_hash}`,
       })),
-      log: logRows.results,
+      log: visibleLogs.map((row) => ({
+        ...row,
+        auditProof: requireAuditProof(audit.proofs, "decision", row.id),
+      })),
+      auditSeal: audit.seal,
+      qdayAuditSeal: audit.qdayAuditSeal,
       execution: execution(env),
       // Attacks sent to the live vault as real transactions, each mined and reverted (agent/scripts/onchain-proofs.ts).
       redTeam: {
         ranAt: ONCHAIN_PROOFS.ranAt,
         vault: ONCHAIN_PROOFS.vault,
-        attempts: ONCHAIN_PROOFS.attempts.map((a) => ({ ...a, txUrl: `${explorer}/tx/${a.tx_hash}` })),
+        attempts: ONCHAIN_PROOFS.attempts.map((a) => ({
+          ...a,
+          txUrl: `${explorer}/tx/${a.tx_hash}`,
+          auditProof: requireAuditProof(audit.proofs, "revert", a.tx_hash.toLowerCase()),
+        })),
         successes: ONCHAIN_PROOFS.successes.map((a) => ({ ...a, txUrl: `${explorer}/tx/${a.tx_hash}` })),
         load: ONCHAIN_PROOFS.load,
       },

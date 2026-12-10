@@ -143,7 +143,7 @@ cd ../agent && pnpm test                         # agent, signer, voucher, keyst
   4. a merchant never receives more through vouchers than the limits it was granted,
   5. without the owner's approval, the agent never sends more than the daily cap in a day,
   6. the attacker never receives anything and never gains a role.
-- **33 agent tests**, including full runs against a local chain with the real contract: the daemon pays, holds and blocks invoices; the line manager opens, tops up, closes and refuses lines and raises alerts; offline vouchers signed the way the app signs them settle on-chain; the signer refuses owner functions; the PIN keystore refuses wrong PINs and tampering; a passkey voucher is checked offline the way the merchant's phone checks it, and registers and redeems against the real contract.
+- **78 agent tests**, including full runs against a local chain with the real contract: the daemon pays, holds and blocks invoices; the line manager opens, tops up, closes and refuses lines and raises alerts; offline vouchers signed the way the app signs them settle on-chain; the signer refuses owner functions; the PIN keystore refuses wrong PINs and tampering; passkey vouchers are checked and redeemed; ML-DSA audit receipts and QDay key derivation are verified.
 - **Browser end-to-end** (Playwright with Chrome's virtual authenticator): create a passkey on /rider, the owner registers it and opens a line, both phones go offline, the rider signs with the "fingerprint", the merchant accepts it offline and refuses a tampered copy, then redeems through the relayer once online.
 
 ## Reporting a problem

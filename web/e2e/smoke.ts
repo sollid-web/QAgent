@@ -267,9 +267,34 @@ async function networkSwitch(browser: Browser) {
 async function trySample(browser: Browser) {
   console.log("\n3. /try: sample offline authorization");
   const { ctx, page, errors } = await newPage(browser);
+  let rpcRequests = 0;
+  page.on("request", (request) => {
+    if (request.url().startsWith(RPC)) rpcRequests++;
+  });
   await page.goto(`${BASE}/try`);
   await page.waitForTimeout(2500);
-  await page.getByRole("button", { name: "Load Sample Offline Authorization" }).click();
+  check("read-only connection indicator confirms an active chain", await page.locator(".network-status.connected").count() === 1);
+  await page.route("https://rpc-test.qday.info/**", (route) => route.abort());
+  await page.getByRole("button", { name: /Bank Details Changed/ }).click();
+  await page.getByRole("heading", { name: "Live RPC unavailable; cached proof ready" }).waitFor({ timeout: 8_000 });
+  const cachedProof = page.locator(".revert-proof");
+  check("attack remains judge-playable on RPC failure using cached proof", (await cachedProof.innerText()).includes("UnknownPayee"));
+  check(
+    "cached attack proof links to the mined revert",
+    (await cachedProof.getByRole("link").getAttribute("href"))?.includes(
+      "0x10599278717fb7f41fddc8a2172ab73ffdea364fc5213d889a4e03bb97088f47",
+    ) ?? false,
+  );
+  await page.unroute("https://rpc-test.qday.info/**");
+  const airplaneMode = page.getByRole("checkbox", { name: "Simulate Airplane Mode" });
+  check("airplane mode starts disconnected", await airplaneMode.isChecked());
+  rpcRequests = 0;
+  await page.getByRole("button", { name: "Sign & Check Sample Offline" }).click();
+  await page.waitForTimeout(1000);
+  check("offline sample makes no RPC calls", rpcRequests === 0, `${rpcRequests} request(s)`);
+  check("offline sample says its live checks were skipped", /Airplane Mode was active/.test(await page.locator("main").innerText()));
+  await airplaneMode.uncheck();
+  await page.getByRole("button", { name: "Sign Sample + Live Checks" }).click();
   await page.waitForTimeout(5000);
   const t = await page.locator("main").innerText();
   check("lifecycle: signed → queued → relayed → settled", /Signed offline/.test(t) && /Stored \/ queued/.test(t) && /Relayed/.test(t) && /Settled/.test(t));
