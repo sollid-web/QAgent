@@ -22,7 +22,7 @@ This file used to be a build checklist. The product work on it is done. What is 
 
 ## Still on you (not a code gap)
 
-- [ ] **GitHub Actions is red and the jobs never start** (runner id 0, about 3 seconds, no logs). That is the account spending limit or billing, not a failing test. Raise it at GitHub → Settings → Billing → Actions, then re-run CI on `main` so judges do not see a red badge.
+- [x] **GitHub Actions removed.** Every run failed in about 3 seconds with "your account is locked due to a billing issue." The jobs never started, so the red X was not a test failure. The workflow is deleted so new pushes do not add another red check. Old runs stay in the Actions history until the billing lock is cleared.
 - [ ] **Demo video.** `JUDGING.md` still says the video is added at submission. Record the 60-second `/try` path: dead-zone voucher first, then the three attack presets.
 - [ ] **DoraHacks BUIDL link.** Put the build URL in the README once the BUIDL exists. Edit the BUIDL up to the deadline.
 - [ ] **Vault bytecode.** Runtime was about 23,566 bytes, roughly 1 KB under the 24 KB limit. Do not add Solidity features without `forge build --sizes`.

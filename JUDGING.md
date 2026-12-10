@@ -144,7 +144,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 - **Built for Aevum:** compiled for the Shanghai EVM and checked by `tools/check-shanghai.mjs`; legacy transactions; event reads chunked to Aevum's 1,000-block `getLogs` limit; tUSD8's EIP-3009 for gasless deposits; EIP-712 vouchers bound to chain and vault.
 - **Every line is open source.** Contracts, agent, signer, web app and scripts are all in this repository, with no prebuilt binaries.
 - **Runs in production runtimes:** the daemon and signer are Cloudflare Workers, tested in Cloudflare's own runtime against a chain; the web app is Next.js and works offline through a service worker.
-- **CI** runs the contract, agent and web checks on every push. [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+- **Checks you can rerun:** `cd contracts && forge test`, `cd agent && pnpm test`, and `pnpm build` from the repo root, as listed in [Testing](SECURITY.md#testing). GitHub Actions is not used: the account cannot start runners.
 
 ## Real-world utility (15)
 
