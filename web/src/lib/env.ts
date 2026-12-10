@@ -88,12 +88,12 @@ export const agentUrl = (process.env.NEXT_PUBLIC_AGENT_URL?.trim() || "").replac
 
 /**
  * The "Try it" page's demo supplier: a payee registered on the vault, under this exact name, and
- * an invoice reference the agent has already paid. All public. Defaults match the live deployment.
+ * an invoice reference the v4 vault has already paid. MNP-001 was paid on v2, so check() would allow it again.
  */
 export const demo = {
   payee: address(process.env.NEXT_PUBLIC_DEMO_PAYEE) ?? ("0xbcf438F0b8b6158A4F5eAc90D47edFf086E879c5" as Address),
   payeeName: process.env.NEXT_PUBLIC_DEMO_PAYEE_NAME?.trim() || "Mama Nkechi Provisions",
-  paidRef: process.env.NEXT_PUBLIC_DEMO_PAID_REF?.trim() || "MNP-001",
+  paidRef: process.env.NEXT_PUBLIC_DEMO_PAID_REF?.trim() || "MNP-004",
   /** A merchant with a live voucher line, prefilled on a phone that hasn't saved its own. */
   merchant: address(process.env.NEXT_PUBLIC_DEMO_MERCHANT) ?? ("0x8eE076e1962DBb8B462aFB3Bc480bfF0a044C649" as Address),
 };
