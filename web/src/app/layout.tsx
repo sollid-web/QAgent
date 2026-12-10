@@ -3,6 +3,7 @@ import { Inter, Inter_Tight, JetBrains_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { Header } from "@/components/Header";
 import { ProofLinks } from "@/components/ProofLinks";
+import { ScrollExperience } from "@/components/ScrollExperience";
 import { ServiceWorker } from "@/components/ServiceWorker";
 import { TableLabels } from "@/components/TableLabels";
 import { LiveAgentToasts, Toaster } from "@/components/Toasts";
@@ -33,16 +34,18 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${inter.variable} ${interTight.variable} ${jetbrains.variable}`}>
       <body>
-        <Providers>
-          <Header />
-          {children}
-          <ProofLinks />
-          <ServiceWorker />
-          <TableLabels />
-          <Toaster />
-          <LiveAgentToasts />
-          <TxSheet />
-        </Providers>
+        <ScrollExperience>
+          <Providers>
+            <Header />
+            {children}
+            <ProofLinks />
+            <ServiceWorker />
+            <TableLabels />
+            <Toaster />
+            <LiveAgentToasts />
+            <TxSheet />
+          </Providers>
+        </ScrollExperience>
       </body>
     </html>
   );

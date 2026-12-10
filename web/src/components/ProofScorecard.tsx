@@ -67,7 +67,7 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
   ];
 
   return (
-    <section className="card" aria-labelledby="scorecard-h">
+    <section className="card" id="proofs" aria-labelledby="scorecard-h">
       <h2 id="scorecard-h">Verified on-chain proof &amp; red-team scorecard</h2>
       <p className="sub">
         Live from the agent&apos;s evidence bundle. Every hash opens on the Aevum testnet explorer.

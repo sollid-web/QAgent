@@ -2,6 +2,7 @@
 
 import { ErrorNote } from "@/components/ErrorNote";
 import { humanize, serviceError, unreachable } from "@/lib/errors";
+import { motion } from "framer-motion";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { agentUrl } from "@/lib/env";
@@ -33,7 +34,7 @@ const ADMIN = "qagent:admin-token";
 type SR = any;
 
 /** One box for plain language: ask about the vault, ask it to pay someone, or change the rules. */
-export function AskBar() {
+export function AskBar({ allowAdminActions = false }: { allowAdminActions?: boolean } = {}) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState<Reply | null>(null);
@@ -48,8 +49,6 @@ export function AskBar() {
     const w = window as unknown as { SpeechRecognition?: SR; webkitSpeechRecognition?: SR };
     setCanListen(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
   }, []);
-
-  if (!agentUrl) return null;
 
   function listen() {
     const w = window as unknown as { SpeechRecognition?: SR; webkitSpeechRecognition?: SR };
@@ -71,6 +70,11 @@ export function AskBar() {
   }
 
   async function send(q: string, queue = false) {
+    if (!agentUrl) {
+      setAsked(q);
+      setReply({ intent: "other", answer: "", error: "QAgent chat is not connected on this deployment." });
+      return;
+    }
     setBusy(true);
     if (!queue) setReply(null);
     try {
@@ -96,9 +100,10 @@ export function AskBar() {
 
   const check = reply?.check && "ok" in reply.check ? reply.check : null;
   return (
-    <section className="card ask" aria-label="Ask QAgent">
+    <motion.section className="card ask" aria-label="Ask QAgent" whileHover={{ y: -2 }} transition={{ duration: 0.2 }}>
       <h2>Ask QAgent</h2>
       <p className="sub">Type or say it in plain words, in English or Pidgin. It can answer, pay a supplier, or change the rules, and the vault checks every step.</p>
+      {!agentUrl && <p className="faint" role="status">Chat is not connected here yet. The example prompts are still available to explore.</p>}
       <form
         className="ask-row"
         onSubmit={(e) => {
@@ -115,7 +120,7 @@ export function AskBar() {
             </svg>
           </button>
         )}
-        <button type="submit" className="btn" disabled={busy || !text.trim()}>
+        <button type="submit" className="btn" disabled={busy || !agentUrl || !text.trim()}>
           {busy ? "…" : "Ask"}
         </button>
       </form>
@@ -167,7 +172,8 @@ export function AskBar() {
               {reply.queued ? (
                 <p className="good-text">Sent to the agent as invoice #{reply.queued}. Watch it in &ldquo;What the agent did&rdquo;.</p>
               ) : (
-                check?.ok && (
+                check?.ok &&
+                (allowAdminActions ? (
                   <div className="form">
                     {!store.get<string>(ADMIN, "") && (
                       <input
@@ -191,7 +197,11 @@ export function AskBar() {
                       Send to the agent to pay
                     </button>
                   </div>
-                )
+                ) : (
+                  <p className="faint">
+                    To send this bill, open <Link href="/dashboard">the owner dashboard</Link>.
+                  </p>
+                ))
               )}
             </div>
           )}
@@ -207,6 +217,6 @@ export function AskBar() {
           </button>
         </div>
       )}
-    </section>
+    </motion.section>
   );
 }

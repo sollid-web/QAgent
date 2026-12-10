@@ -1,9 +1,28 @@
 import { loadInitial } from "@/lib/initial";
-import { Dashboard } from "./Dashboard";
+import { HomeLanding } from "@/components/HomeLanding";
 
-// Rebuilt at most every 20 s from the agent's evidence, so the first paint shows live balances, not dashes.
 export const revalidate = 20;
 
 export default async function Page() {
-  return <Dashboard initial={await loadInitial({ dashboard: true })} />;
+  const initial = await loadInitial({ snapshot: true });
+  const payments = (initial.invoices ?? [])
+    .filter((invoice) => invoice.status === "paid")
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 3)
+    .map((invoice) => ({
+      id: invoice.id,
+      payee: invoice.payee_name,
+      amount: invoice.amountFormatted,
+      status: invoice.status,
+    }));
+
+  return (
+    <HomeLanding
+      snapshot={{
+        free: initial.evidence?.vault.balances?.free,
+        reserved: initial.evidence?.vault.balances?.reservedForVouchers,
+        payments,
+      }}
+    />
+  );
 }

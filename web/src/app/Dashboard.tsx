@@ -3,6 +3,7 @@
 import { TxLink } from "@/components/TxSheet";
 import { QDayConnectionStatus } from "@/components/QDayConnectionStatus";
 import { AskBar } from "@/components/AskBar";
+import { motion } from "framer-motion";
 import { plainText, plainTitle, STEP } from "@/lib/plain";
 import { APPROVAL_TTL_SECONDS, qagentVaultAbi, REQUEST_STATUS, txUrl } from "@aevum-kit/aevum";
 import Link from "next/link";
@@ -77,7 +78,7 @@ export function Dashboard({ initial }: { initial: Initial }) {
         <Stat label="Attacks blocked" value={`${REVERTED_ATTACKS.length}/${REVERTED_ATTACKS.length}`} unit="mined reverts" tone="ok" />
         <Stat label="Attacker payouts" value={AI_REDTEAM.attackerPaid.toFixed(2)} unit="tUSD8" tone="ok" />
       </section>
-      <AskBar />
+      <AskBar allowAdminActions />
       <StartHere />
 
       {!v.vault ? (
@@ -169,7 +170,7 @@ export function Dashboard({ initial }: { initial: Initial }) {
 
 function Head() {
   return (
-    <header className="hero-banner">
+    <motion.header className="hero-banner" whileHover={{ y: -2 }} transition={{ duration: 0.2 }}>
       <div className="hero-copy">
         <p className="eyebrow">QAgent · live on QDay Aevum testnet</p>
         <QDayConnectionStatus />
@@ -183,7 +184,7 @@ function Head() {
         <Link className="btn big" href="/try#attack">⚡ Simulate AI Prompt-Injection Attack</Link>
         <Link className="btn big secondary" href="/try#offline">📴 Test Offline Airplane-Mode Voucher</Link>
       </div>
-    </header>
+    </motion.header>
   );
 }
 
@@ -506,7 +507,10 @@ function Feed({ initial }: { initial: Seed<AgentLog[]> }) {
           return (
             <details key={g.key} className={`proof ${out.tone}`}>
               <summary>
-                <span className={`status-pill ${out.tone}`}>{out.label}</span>
+                <span className={`status-pill ${out.tone}`}>
+                  <span className={`proof-marker ${out.tone}`} aria-hidden="true" />
+                  {out.label}
+                </span>
                 <span className="proof-title">{plain(plainTitle(head.title))}</span>
                 <span className="proof-meta">
                   {head.detail && <span className="proof-detail">{plain(head.detail)}</span>}

@@ -12,8 +12,9 @@ import { OutdatedVault } from "./OutdatedVault";
 import { useNetwork } from "@/lib/network";
 
 const links = [
-  { href: "/", label: "Dashboard" },
+  { href: "/", label: "Home" },
   { href: "/try", label: "Try it" },
+  { href: "/dashboard", label: "Dashboard" },
   { href: "/rules", label: "Rules" },
   { href: "/rider", label: "Rider" },
   { href: "/merchant", label: "Merchant" },
@@ -29,6 +30,7 @@ const tabs = [
   { href: "/merchant", label: "Get paid", icon: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2" },
 ];
 const more = [
+  { href: "/dashboard", label: "Dashboard", note: "Balances, bills and owner controls" },
   { href: "/rules", label: "Rules", note: "Payees, limits and voucher lines (owner)" },
   { href: "/activity", label: "Activity", note: "Everything the vault did on-chain" },
   { href: "/evidence", label: "Evidence", note: "Invoices paid and refused, vouchers, uptime" },

@@ -31,12 +31,12 @@ async function get<T>(path: string): Promise<T | null> {
 }
 
 /** The agent's view of the vault, read on the server so the first paint already shows live numbers. */
-export async function loadInitial(parts: { dashboard?: boolean } = {}): Promise<Initial> {
+export async function loadInitial(parts: { dashboard?: boolean; snapshot?: boolean } = {}): Promise<Initial> {
   const [evidence, status, log, invoices] = await Promise.all([
     get<Evidence>("/api/evidence"),
     parts.dashboard ? get<AgentStatus>("/api/status") : null,
     parts.dashboard ? get<AgentLog[]>("/api/log?limit=60") : null,
-    parts.dashboard ? get<AgentInvoice[]>("/api/invoices") : null,
+    parts.dashboard || parts.snapshot ? get<AgentInvoice[]>("/api/invoices") : null,
   ]);
   return { evidence, status, log, invoices, at: Date.now() };
 }
