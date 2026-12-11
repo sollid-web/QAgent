@@ -25,7 +25,7 @@ const contrasts = [
   {
     title: "Not another capped agent key",
     description:
-      "Dozens of entries stop at a session key with a spend cap. That is table stakes. QAgent also settles when the phone has no connection.",
+      "Dozens of entries stop at a session key with a spend cap. That is table stakes. QAgent adds offline payments backed by credit reserved on-chain for each shop.",
   },
   {
     title: "The merchant is actually protected",
@@ -87,7 +87,7 @@ export function HomeLanding({ snapshot }: { snapshot: HomeSnapshotInitial }) {
       <section className="home-how" aria-labelledby="not-another-key">
         <div className="section-head">
           <p className="eyebrow">Where the field is crowded</p>
-          <h2 id="not-another-key">What the other builds don't do</h2>
+          <h2 id="not-another-key">What QAgent adds</h2>
         </div>
         <ol className="home-steps">
           {contrasts.map((item) => (
@@ -101,7 +101,7 @@ export function HomeLanding({ snapshot }: { snapshot: HomeSnapshotInitial }) {
 
       <Link className="home-trust-banner" href="/try#proofs">
         <span aria-hidden="true">🛡️</span>
-        <span>Tested Against 18 Live AI Attacks — 0 Funds Stolen. Inspect On-Chain Proofs →</span>
+        <span>Fooled 9 times by poisoned invoices, refused all 9, paid attackers nothing. See the proofs →</span>
       </Link>
     </main>
   );

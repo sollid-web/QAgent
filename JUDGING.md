@@ -19,7 +19,8 @@ Every score claim below points to source, tests or a transaction the judge can o
 | Agent evidence | https://qagent-testnet.vercel.app/evidence (raw JSON: https://qagent.sollid.workers.dev/api/evidence) |
 | Proof scorecard | On [Home](https://qagent-testnet.vercel.app) and [/try](https://qagent-testnet.vercel.app/try), the primary activity shows live v5 agent payments and vouchers; historical v4 audit hashes are separated in a collapsed disclosure, each with an explorer link |
 | DoraHacks BUIDL | [https://dorahacks.io/buidl/54033](https://dorahacks.io/buidl/54033) |
-| Demo video | _added at submission_ |
+| Demo video | [youtu.be/_fde5hOqTcw](https://youtu.be/_fde5hOqTcw) (90 s, /try walkthrough; the offline part is the browser sandbox) |
+| Live v5 credit line | The agent opened line #1 on v5 on 11 Dec 2026: 1.00 tUSD8 reserved for merchant `0x8eE0…C649`, rider passkey `0x18A0…B4e0` ([`0x6e67b7af…`](https://explorer-test.qday.info/tx/0x6e67b7af285f51e5f437707b065b5461b5ddced454617fcfb4947ec5c7cc0cb6)) |
 | Vault on Aevum testnet | v5: [`0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code), block 5361632 · history: v4, source verified: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
 | Network | QDay Aevum testnet, chain 44005, tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` |
 

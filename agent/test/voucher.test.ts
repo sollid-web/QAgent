@@ -78,7 +78,7 @@ describe("offline vouchers", () => {
     const overExpiry = await sign(1_000_000n, { validBefore: line.expiresAt + 1 });
     const overExpiryResult = await checkVoucherOffline(overExpiry, line, [], NOW, WEBAUTHN_ORIGIN);
     assert.equal(overExpiryResult.ok, false);
-    if (!overExpiryResult.ok) assert.match(overExpiryResult.reason, /VoucherLineExpiryMismatch/);
+    if (!overExpiryResult.ok) assert.match(overExpiryResult.reason, /longer than the credit line/);
   });
 
   it("keeps unsettled accepted amounts in the local safety budget but cannot coordinate another offline device", async () => {

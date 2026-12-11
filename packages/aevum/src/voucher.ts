@@ -304,7 +304,7 @@ export async function checkVoucherOffline(
   if (v.issuedAt > now + CLOCK_SKEW_SECONDS) return { ok: false, reason: "The voucher is dated in the future. Check the rider's phone clock." };
   if (v.validBefore <= v.validAfter) return { ok: false, reason: "The voucher's time window is empty, so it can never be redeemed." };
   if (v.validBefore > line.expiresAt) {
-    return { ok: false, reason: "VoucherLineExpiryMismatch: this voucher expires after its credit line. Ask the rider to sign a voucher that ends by the line expiry." };
+    return { ok: false, reason: "This voucher stays valid longer than the credit line. Ask the rider to sign a voucher that ends by the line expiry." };
   }
   if (v.validAfter > now + CLOCK_SKEW_SECONDS) {
     return { ok: false, reason: "This voucher only becomes valid later. Ask the rider for one that is valid now." };
