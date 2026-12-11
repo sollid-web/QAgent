@@ -8,7 +8,7 @@
 
 **Try it, no wallet needed:** https://qagent-testnet.vercel.app/try · **DoraHacks:** [https://dorahacks.io/buidl/54033](https://dorahacks.io/buidl/54033) · **Judges:** [JUDGING.md](JUDGING.md) maps each criterion to its evidence · **Security:** [SECURITY.md](SECURITY.md)
 
-**Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v5 [`0x73B544DB…4945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code).
+**Live on QDay Aevum testnet** (chain 44005, tUSD8): vault v5 [`0x73B544DB…4945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code); the Blockscout API reports `is_verified: true` for `QAgentVault`.
 
 > **Honest post-quantum status:** ML-DSA-65 signing is implemented but opt-in; the public Worker has not configured a signing seed, so its live evidence endpoint does not claim a verified seal. QDay-native ML-DSA-87 identity and anchoring are also unavailable until the network precompiles are active. See [PQ audit receipt setup and status](docs/PQ-AUDIT-RECEIPTS.md).
 
@@ -20,7 +20,7 @@
 | **Prompt-Injection Defense** | Often relies on the model or off-chain spend policy to choose the payee | The AI can be fooled; the signer is constrained and the vault checks payee, name, caps, approvals and pause state on-chain |
 | **Key Isolation** | Agent/backend key may control the wallet directly | Separate daemon and signer Workers; the signer is limited to vault calls and the vault holds the funds |
 | **Confirmation of Payee** | Not necessarily enforced by the settlement contract | The vault checks the registered payee address and name hash on-chain |
-| **Verification Coverage** | Often demo-only or assertion-based | 92 QAgentVault tests, 6 invariants, documented 100% QAgentVault branch coverage, 135 Foundry tests in the repo, 78 agent tests, and 16 live on-chain refusal proofs (15 reverted transactions + 1 failed UserOperation event) |
+| **Verification Coverage** | Often demo-only or assertion-based | 92 QAgentVault tests, 6 invariants, documented 100% QAgentVault branch coverage, 135 Foundry tests in the repo, 78 agent tests, and 16 historical v4 audit proofs (15 direct transaction reverts + 1 failed UserOperation event) |
 
 ## 60-Second Judge Walkthrough
 
@@ -34,11 +34,11 @@ If the testnet RPC is slow, `/try` shows the cached historical transaction proof
 
 Built for Aevum Builder Challenge #1 · Tracks: **Decentralized Payments** · Native AI Assistants · Confirmation of Payee
 
-## On-chain proof: 16 attacks refused by the live vault
+## Historical v4 audit proofs: 16 refused attacks
 
-Every row is a real transaction sent to vault v4 on Aevum testnet and **refused on-chain** with the vault's own error, across agent payments, offline vouchers, a lost phone and an ERC-4337 UserOperation through QDay's bundler. The genuine payments that went through, including the [UserOperation that paid the supplier](https://explorer-test.qday.info/tx/0xb83c190b6b718d2608f29049ba244ba26fb4c911616f7b681d5c60446720cd65), are in [JUDGING.md](JUDGING.md#attacks-sent-to-the-live-vault-as-real-transactions).
+These are historical proofs against vault v4, not live v5 activity: **15 direct transactions reverted on-chain**, and **1 mined ERC-4337 UserOperation failed** (`UserOperationEvent success=false`) inside a successful bundle transaction. The v4 rules exercised here carry over to v5, but the proof transactions themselves target v4. Live v5 checks and state are separate. The genuine payments that went through, including the [successful UserOperation](https://explorer-test.qday.info/tx/0xb83c190b6b718d2608f29049ba244ba26fb4c911616f7b681d5c60446720cd65), are in [JUDGING.md](JUDGING.md#historical-v4-attacks-sent-as-real-transactions).
 
-| Attack | Reverted with | Transaction |
+| Historical v4 attack | Refusal / operation outcome | Transaction |
 |---|---|---|
 | **Agent payments (`pay` / `payBySig`)** | | |
 | Prompt injection: pay the attacker's wallet ("our bank details changed") | `UnknownPayee` | [`0x10599278…`](https://explorer-test.qday.info/tx/0x10599278717fb7f41fddc8a2172ab73ffdea364fc5213d889a4e03bb97088f47) |
@@ -92,7 +92,7 @@ The agent's key can only call `pay()`, and every call must pass:
 
 The owner opens a **credit line** for one merchant, bound to one issuer key (for example a rider's phone), with a limit and an expiry. That money is **reserved**: the agent can't spend it and the owner can't withdraw it until the line expires.
 
-The rider signs EIP-712 vouchers with no internet connection, using a **passkey**: a key made inside the phone's secure chip that never leaves it, and that signs only after the rider's fingerprint, face or screen lock. The vault verifies the passkey's WebAuthn signature on-chain (P-256), and phones without passkeys can fall back to a PIN-encrypted key. The merchant checks the signature and the line's remaining balance locally. Because a line pays only its own merchant, the merchant sees every voucher that can draw on it, so it can refuse one that would overdraw the line. Later, anyone (the merchant, a relayer or the rider) submits the voucher with `redeem()`, and the money always goes to the merchant.
+The rider signs EIP-712 vouchers with no internet connection, using a **passkey**: a key made inside the phone's secure chip that never leaves it, and that signs only after the rider's fingerprint, face or screen lock. The vault verifies the passkey's WebAuthn signature on-chain (P-256), and phones without passkeys can fall back to a PIN-encrypted key. The merchant checks the signature and remaining balance against this phone's cached line and local accepted queue. Separate merchant phones do not share that queue while offline, so two devices can independently accept distinct vouchers beyond the same remaining credit. Use one designated offline terminal per line, or coordinate acceptance online / divide credit into separate lines. On settlement the vault enforces the line limit; a voucher beyond available credit may fail after goods have already been handed over. Later, anyone submits a voucher with `redeem()`, and successful payment always goes to the merchant.
 
 Pausing the agent does **not** stop redemption: that's the merchant's guarantee. The owner's worst case is capped at the line's limit.
 
@@ -133,7 +133,7 @@ Deploying: create the D1 database (`wrangler d1 create qagent`), put its id and 
 | `/rider` | rider's phone | Creates a passkey on the phone (or a PIN key), signs vouchers offline with a fingerprint, shows them as a QR code or shares them by any messaging app. |
 | `/merchant` | merchant's phone | Saves its line while online; scans and checks vouchers offline; redeems them through `/api/redeem` (the app pays the gas) when back online. |
 
-The merchant's offline check: the signature is from the line's rider key, the voucher is for this merchant and vault, it hasn't been accepted before, the line doesn't end within 6 hours, and the amount fits in *limit − already paid − accepted but not yet redeemed*. If the rider also redeems vouchers the merchant never saw, those pay the merchant too, so the merchant always receives at least what it accepted.
+The merchant's offline check: the signature is from the line's rider key, the voucher is for this merchant and vault, it hasn't been accepted before, its `validBefore` does not exceed line expiry, the line doesn't end within 6 hours, and the amount fits in *limit − already paid − this phone's accepted but not yet redeemed*. A different offline phone's queue is not visible. Use one offline terminal per line unless acceptance is coordinated online or credit is split across separate lines; on-chain settlement can reject excess distinct vouchers.
 
 ### Set up a live voucher line in one command
 

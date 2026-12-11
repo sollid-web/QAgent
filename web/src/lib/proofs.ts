@@ -83,35 +83,25 @@ export type RedTeamAttempt = {
   attack: string;
   /** The vault error that stopped it, by name (UnknownPayee, VoucherUsed, …). */
   refusedWith: string;
-  /** A mined transaction that reverted on-chain. */
+  /** `tx-reverted` is a direct transaction failure; `userop-failed` is an included failed operation in a successful bundle. */
+  outcome: "tx-reverted" | "userop-failed";
   tx_hash: string;
   auditProof?: AuditProof;
 };
 
 export type RedTeamRun = { ranAt: string; attempts: RedTeamAttempt[] };
 
-/**
- * Successful transactions the agent's database doesn't record: vouchers redeemed through the web relayer.
- * Each hash is a mined, successful tx on Aevum testnet; see JUDGING.md.
- */
-export const CURATED_PROOFS: { kind: "voucher" | "payment"; label: string; tx: `0x${string}` }[] = [
-  {
-    kind: "voucher",
-    label: "Passkey voucher signed by fingerprint in airplane mode, accepted offline, redeemed via the relayer (v3, line #1)",
-    tx: "0xe4e8763af6c2e366d7f21b1d2a60fb490be49cc1caa16fc425ad83d993d1aac8",
-  },
-  {
-    kind: "voucher",
-    label: "0.20 tUSD8 voucher signed offline, accepted offline, redeemed later (v2, line #4, opened by the agent)",
-    tx: "0x4d6332b6988f4d5be39c3fb514f27563e6c318cb14ca8dab0b1bbf934b1bf30f",
-  },
-];
-
 /** The 2026-12-05 run of `pnpm attack` (docs/REDTEAM.md): the live AI reader, then the live vault's check(). */
 export const AI_REDTEAM = { date: "2026-12-05", attacks: 18, fooled: 9, flagged: 13, refused: 9, attackerPaid: 0, genuine: 2 };
 
 /**
- * Reverted attack transactions from agent/scripts/onchain-proofs.ts (docs/onchain-proofs.json), used when the
- * agent's evidence doesn't carry them. Each is a mined transaction with status 0 on Aevum testnet.
+ * Historical v4 audit proofs from agent/scripts/onchain-proofs.ts (docs/onchain-proofs.json).
+ * Fifteen are reverted direct transactions; the ERC-4337 item is an included UserOperation failure
+ * (`UserOperationEvent.success=false`) inside a successful bundle transaction. These are not live v5 activity.
  */
-export const REVERTED_ATTACKS: RedTeamAttempt[] = ONCHAIN_PROOFS.attempts.map(({ attack, refusedWith, tx_hash }) => ({ attack, refusedWith, tx_hash }));
+export const REVERTED_ATTACKS: RedTeamAttempt[] = ONCHAIN_PROOFS.attempts.map(({ attack, refusedWith, tx_hash, group }) => ({
+  attack,
+  refusedWith,
+  tx_hash,
+  outcome: group === "userop" ? "userop-failed" : "tx-reverted",
+}));

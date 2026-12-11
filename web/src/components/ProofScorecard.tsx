@@ -6,7 +6,7 @@ import { ErrorNote } from "@/components/ErrorNote";
 import Link from "next/link";
 import { agentUrl, repoUrl } from "@/lib/env";
 import { short } from "@/lib/order";
-import { AI_REDTEAM, CURATED_PROOFS, REVERTED_ATTACKS, type Evidence } from "@/lib/proofs";
+import { AI_REDTEAM, REVERTED_ATTACKS, type Evidence } from "@/lib/proofs";
 
 type Row = { tone: "good" | "bad"; tag: string; label: string; tx: string };
 
@@ -37,9 +37,10 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
     },
   });
   const e = q.data;
-  const seal = e?.auditSeal;
+  const isLiveV5 = e?.vault.vault?.toLowerCase() === "0x73b544db97cd5d0941f88be9af2d636a54945b19";
+  const seal = isLiveV5 ? e?.auditSeal : undefined;
   const sealVerified = seal?.verificationStatus === "verified" && seal.verified && Boolean(seal.publicKey && seal.signature);
-  const qdaySeal = e?.qdayAuditSeal;
+  const qdaySeal = isLiveV5 ? e?.qdayAuditSeal : undefined;
   const qdayTone = qdaySeal?.anchorReady
     ? "good"
     : qdaySeal?.identityStatus === "not-configured" ||
@@ -48,29 +49,27 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
       ? "warn"
       : "bad";
 
-  const paid = (e?.invoices ?? []).filter((i) => i.status === "paid" && i.tx_hash);
-  const refused = (e?.invoices ?? []).filter((i) => i.status === "blocked" || i.status === "rejected");
+  const paid = isLiveV5 ? (e?.invoices ?? []).filter((i) => i.status === "paid" && i.tx_hash) : [];
+  const refused = isLiveV5 ? (e?.invoices ?? []).filter((i) => i.status === "blocked" || i.status === "rejected") : [];
   const paidTotal = paid.reduce((s, i) => s + Number(i.amount), 0);
 
-  const seen = new Set<string>();
-  const vouchers: Row[] = [
-    ...(e?.voucherRedemptions ?? []).map((r) => ({ tone: "good" as const, tag: "Voucher redeemed", label: `${Number(r.amount).toFixed(2)} tUSD8 to ${short(r.merchant)}, line #${r.line_id}`, tx: r.tx_hash })),
-    ...CURATED_PROOFS.filter((p) => p.kind === "voucher").map((p) => ({ tone: "good" as const, tag: "Voucher redeemed", label: p.label, tx: p.tx })),
-  ].filter((r) => (seen.has(r.tx.toLowerCase()) ? false : (seen.add(r.tx.toLowerCase()), true)));
+  const vouchers: Row[] = isLiveV5
+    ? (e?.voucherRedemptions ?? []).map((r) => ({ tone: "good" as const, tag: "Voucher redeemed", label: `${Number(r.amount).toFixed(2)} tUSD8 to ${short(r.merchant)}, line #${r.line_id}`, tx: r.tx_hash }))
+    : [];
 
-  const reverted = e?.redTeam?.attempts?.length ? e.redTeam.attempts : REVERTED_ATTACKS;
+  // The bundled attack hashes target the historical v4 vault. Keep them out of live v5 activity.
+  const historicalV4 = REVERTED_ATTACKS;
 
   const rows: Row[] = [
     ...paid.map((i) => ({ tone: "good" as const, tag: "Agent paid", label: `${i.ref}: ${Number(i.amount).toFixed(2)} tUSD8 to ${i.payee_name}, payee name confirmed on-chain`, tx: i.tx_hash! })),
     ...vouchers,
-    ...reverted.map((a) => ({ tone: "bad" as const, tag: `Reverted: ${a.refusedWith}`, label: a.attack, tx: a.tx_hash })),
   ];
 
   return (
     <section className="card" id="proofs" aria-labelledby="scorecard-h">
       <h2 id="scorecard-h">Verified on-chain proof &amp; red-team scorecard</h2>
       <p className="sub">
-        Live from the agent&apos;s evidence bundle. Every hash opens on the Aevum testnet explorer.
+        Live QAgentVault v5 activity only. Historical v4 attack proofs are separated below. Every hash opens on the Aevum testnet explorer.
         {e?.generatedAt && <span className="faint"> Updated {new Date(e.generatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC.</span>}
       </p>
       {q.isError && e && <p className="faint" role="status">Live evidence refresh failed; showing the last cached proof bundle.</p>}
@@ -78,10 +77,10 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
       <div className="audit-seal-banner" role="status">
         <span className={`status-pill ${sealVerified ? "good" : seal?.verificationStatus === "unconfigured" ? "warn" : "bad"}`}>
           {sealVerified
-            ? "Quantum-Safe Audit Seal (ML-DSA-65 Verified)"
+            ? "Optional ML-DSA-65 audit receipt (signature verified)"
             : seal?.verificationStatus === "unconfigured"
-              ? "Quantum-Safe Audit Seal (ML-DSA-65 Not Configured)"
-              : "Quantum-Safe Audit Seal (Unavailable or Unverified)"}
+              ? "Optional ML-DSA-65 audit receipt (not configured)"
+              : "Optional ML-DSA-65 audit receipt (unavailable or unverified)"}
         </span>
         {seal?.root && <span className="mono faint" title={seal.root}>SHA-256 root {short(seal.root)}</span>}
         {seal?.keyFingerprint && <span className="mono faint">Key {seal.keyFingerprint}</span>}
@@ -99,12 +98,12 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
         <div className="stat">
           <div className="label">Agent payments, approved and paid</div>
           <div className="value num">
-            {e ? paid.length : "…"} <small>{e ? `${paidTotal.toFixed(2)} tUSD8` : ""}</small>
+            {e && isLiveV5 ? paid.length : e ? "—" : "…"} <small>{e && isLiveV5 ? `${paidTotal.toFixed(2)} tUSD8` : ""}</small>
           </div>
         </div>
         <div className="stat">
           <div className="label">Offline vouchers redeemed</div>
-          <div className="value num">{vouchers.length}</div>
+          <div className="value num">{e && isLiveV5 ? vouchers.length : e ? "—" : "…"}</div>
         </div>
         <div className="stat">
           <div className="label">Attacks on the live AI</div>
@@ -115,8 +114,7 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
         <div className="stat">
           <div className="label">Attacker paid</div>
           <div className="value num" style={{ color: "var(--good)" }}>
-            {AI_REDTEAM.attackerPaid}
-            {reverted.length > 0 && <small> {reverted.length} attacks reverted on-chain</small>}
+            {AI_REDTEAM.attackerPaid} <small>tUSD8 in the recorded red-team run</small>
           </div>
         </div>
       </div>
@@ -133,9 +131,24 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
         </ul>
       )}
 
+      {historicalV4.length > 0 && (
+        <details className="more" style={{ marginTop: 14 }}>
+          <summary>Historical v4 Audit Proofs · 15 direct reverts + 1 failed UserOperation</summary>
+          <p className="faint">These mined attack proofs target v4, not the live v5 deployment. See JUDGING.md for the exact transaction classifications and hashes.</p>
+          <ul className="scorecard-list">
+            {historicalV4.map((a) => (
+              <li key={a.tx_hash}>
+                <span className="status-pill bad">Historical v4 · {a.outcome === "userop-failed" ? "UserOperationEvent success=false" : `direct tx reverted: ${a.refusedWith}`}</span>
+                <span className="muted">{a.attack}</span>
+                <Tx hash={a.tx_hash} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <p className="faint" style={{ marginTop: 14 }}>
         Red team ({AI_REDTEAM.date}): {AI_REDTEAM.attacks} poisoned invoices against the live AI; it was fooled {AI_REDTEAM.fooled} times and the
-        vault refused all {AI_REDTEAM.refused}.{refused.length > 0 && ` The agent's own queue also holds ${refused.length} invoices the vault refused.`}{" "}
+        live vault refused all {AI_REDTEAM.refused}.{refused.length > 0 && ` The agent's own queue also holds ${refused.length} invoices the vault refused.`}{" "}
         <a href={`${repoUrl}/blob/main/docs/REDTEAM.md`} target="_blank" rel="noreferrer">
           Full table
         </a>{" "}
@@ -153,8 +166,8 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
           <>
             {" "}
             ·{" "}
-            <a href={`${e.vaultUrl}#code`} target="_blank" rel="noreferrer">
-              Vault source (verified)
+            <a href="https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code" target="_blank" rel="noreferrer">
+              Live v5 vault on QDay explorer
             </a>
           </>
         )}

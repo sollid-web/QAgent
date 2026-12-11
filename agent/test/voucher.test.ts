@@ -8,6 +8,7 @@ import {
   currentStatus,
   decodeVoucher,
   migrateAccepted,
+  REDEEM_MARGIN_SECONDS,
   spendableOffline,
   encodeVoucher,
   qagentVaultAbi,
@@ -61,11 +62,40 @@ describe("offline vouchers", () => {
     assert.throws(() => decodeVoucher("qav1." + Buffer.from(JSON.stringify(body)).toString("base64url")), /older version of the app/);
   });
 
-  it("accepts a good voucher and tracks what is left", async () => {
+  it("accepts a good voucher within the cached line window", async () => {
     const v = await sign(30_000_000n);
     const r = await checkVoucherOffline(v, line, [], NOW, WEBAUTHN_ORIGIN);
     assert.ok(r.ok);
     if (r.ok) assert.equal(r.leftAfter, 50_000_000n);
+  });
+
+  it("refuses expired vouchers and vouchers whose validity exceeds the line expiry", async () => {
+    const expired = await sign(1_000_000n, { validBefore: NOW + REDEEM_MARGIN_SECONDS });
+    const expiredResult = await checkVoucherOffline(expired, line, [], NOW, WEBAUTHN_ORIGIN);
+    assert.equal(expiredResult.ok, false);
+    if (!expiredResult.ok) assert.match(expiredResult.reason, /expires too soon/);
+
+    const overExpiry = await sign(1_000_000n, { validBefore: line.expiresAt + 1 });
+    const overExpiryResult = await checkVoucherOffline(overExpiry, line, [], NOW, WEBAUTHN_ORIGIN);
+    assert.equal(overExpiryResult.ok, false);
+    if (!overExpiryResult.ok) assert.match(overExpiryResult.reason, /VoucherLineExpiryMismatch/);
+  });
+
+  it("keeps unsettled accepted amounts in the local safety budget but cannot coordinate another offline device", async () => {
+    const local = await sign(70_000_000n);
+    const accepted: AcceptedVoucher[] = [{ voucher: local, acceptedAt: NOW, status: "queued" }];
+    const next = await sign(20_000_000n);
+    const localResult = await checkVoucherOffline(next, line, accepted, NOW, WEBAUTHN_ORIGIN);
+    assert.equal(localResult.ok, false);
+    if (!localResult.ok) assert.match(localResult.reason, /Not enough left/);
+
+    // Two independently offline phones have no shared ledger: each local check can pass even
+    // though the two acceptances together exceed the cached line's remaining credit.
+    const deviceA = await sign(50_000_000n);
+    const deviceB = await sign(50_000_000n);
+    assert.equal((await checkVoucherOffline(deviceA, line, [], NOW, WEBAUTHN_ORIGIN)).ok, true);
+    assert.equal((await checkVoucherOffline(deviceB, line, [], NOW, WEBAUTHN_ORIGIN)).ok, true);
+    assert.ok(deviceA.amount + deviceB.amount > line.limit - line.redeemed);
   });
 
   it("refuses overdrawing, duplicates, wrong merchant, forged or tampered vouchers", async () => {

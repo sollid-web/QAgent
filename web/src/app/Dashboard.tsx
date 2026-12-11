@@ -15,7 +15,7 @@ import { ErrorNote } from "@/components/ErrorNote";
 import { OwnerAlerts } from "@/components/OwnerAlerts";
 import { ProofScorecard } from "@/components/ProofScorecard";
 import type { Initial } from "@/lib/initial";
-import { AI_REDTEAM, REVERTED_ATTACKS } from "@/lib/proofs";
+import { AI_REDTEAM } from "@/lib/proofs";
 import {
   ago,
   fmt,
@@ -75,7 +75,7 @@ export function Dashboard({ initial }: { initial: Initial }) {
       <section className="stats hero-stats" aria-label="QAgent proof at a glance">
         <Stat label="Vault balance" value={fmt(vaultBalance)} unit="tUSD8" />
         <Stat label="Reserved credit" value={fmt(v.reserved)} unit="tUSD8" />
-        <Stat label="Attacks blocked" value={`${REVERTED_ATTACKS.length}/${REVERTED_ATTACKS.length}`} unit="mined reverts" tone="ok" />
+        <Stat label="Vault deployment" value={live.vault?.toLowerCase() === "0x73b544db97cd5d0941f88be9af2d636a54945b19" ? "v5 live" : "Configured network"} unit="live state only" />
         <Stat label="Attacker payouts" value={AI_REDTEAM.attackerPaid.toFixed(2)} unit="tUSD8" tone="ok" />
       </section>
       <AskBar allowAdminActions />

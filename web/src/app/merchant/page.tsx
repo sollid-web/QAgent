@@ -409,6 +409,11 @@ export default function MerchantPage() {
         </div>
         <span className={online ? "online-pill" : "offline-pill"}>{online ? "Online" : "Offline: checking still works"}</span>
       </div>
+      <p className="notice warn" role="note">
+        Offline safety is local to this phone. Other merchant phones do not share this queue while offline; do not use multiple terminals
+        for the same credit line without network coordination. The vault enforces the line limit at settlement, but a separate device may
+        accept vouchers that later cannot all be paid.
+      </p>
 
       {!vault && <ErrorNote error={`This app has no vault on ${net.label}. Switch to Aevum Testnet with the network picker at the top.`} />}
 

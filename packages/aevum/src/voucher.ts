@@ -10,11 +10,11 @@ import { decodeWebAuthnSig, encodeWebAuthnSig, verifyPasskeyVoucher, voucherDige
  * checks it with no connection, against the line it cached the last time it was online. Later,
  * anyone submits it to QAgentVault.redeem(), and the money goes to the merchant.
  *
- * Why the merchant can trust it offline: a line pays only its own merchant, and the vault holds
- * the line's money in reserve until it expires. So the merchant only has to make sure the vouchers
- * IT has accepted fit in what was left on the line. Even if the issuer also redeems vouchers the
- * merchant never saw, those pay the merchant too, so the merchant always receives at least the
- * total it accepted.
+ * Offline acceptance is based on this phone's cached line and this phone's locally saved accepted
+ * queue. It conservatively subtracts this local queue, but cannot observe vouchers accepted on a
+ * different offline device; cross-device double-spend prevention requires network coordination or
+ * separately allocated on-chain limits. Settlement still enforces the line limit and pays only its
+ * merchant, but goods handed over on another phone can exceed what is ultimately redeemable.
  */
 export interface Voucher {
   chainId: number;
@@ -303,6 +303,9 @@ export async function checkVoucherOffline(
   }
   if (v.issuedAt > now + CLOCK_SKEW_SECONDS) return { ok: false, reason: "The voucher is dated in the future. Check the rider's phone clock." };
   if (v.validBefore <= v.validAfter) return { ok: false, reason: "The voucher's time window is empty, so it can never be redeemed." };
+  if (v.validBefore > line.expiresAt) {
+    return { ok: false, reason: "VoucherLineExpiryMismatch: this voucher expires after its credit line. Ask the rider to sign a voucher that ends by the line expiry." };
+  }
   if (v.validAfter > now + CLOCK_SKEW_SECONDS) {
     return { ok: false, reason: "This voucher only becomes valid later. Ask the rider for one that is valid now." };
   }

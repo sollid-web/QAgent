@@ -76,10 +76,11 @@ On mainnet the owner should be a multisig or a smart account with a passkey.
 
 Two merchants each accept vouchers while offline. Will both be paid?
 
-- **Yes, by construction.** Each line pays **one** merchant, and its money is reserved for that merchant alone. Since only that merchant receives vouchers against its line, its phone sees everything that can draw on the line and refuses a voucher that would overdraw it (*limit − already paid − accepted but not yet redeemed*).
-- If the rider also redeems vouchers the merchant never saw, those pay the same merchant, so the merchant still receives at least the total it accepted.
-- The vault enforces the same on-chain: each voucher once (`voucherUsed`), never more than the line's limit (`OverLine`).
-- Tested: `test_vouchersCannotOverdrawLine`, `testFuzz_lineNeverOverpays`, and the invariant `invariant_vouchersNeverOverpay`.
+- **Only within one device's local ledger.** Each line pays one merchant, but two offline phones serving the same merchant do not share accepted vouchers. Each phone subtracts only its own queued and relayed vouchers from the cached balance (`limit − already redeemed − this device's outstanding queue`).
+- Therefore, two phones with independent empty local queues can each accept vouchers whose combined amount exceeds the remaining line credit. The contracts do not synchronize local acceptance or reserve a voucher when a merchant hands over goods.
+- The vault enforces settlement limits on-chain: each voucher id is redeemed once (`voucherUsed`) and total settlement cannot exceed the line limit (`OverLine`). If independently accepted distinct vouchers together exceed the remaining limit, some may fail later; settlement protection does not guarantee goods already handed over will be paid.
+- Conservative operating policy: use one designated merchant terminal per credit line for offline acceptance. Do not accept on multiple offline devices unless their acceptance is coordinated online or credit is divided into distinct on-chain lines. Device storage is not a shared or tamper-proof ledger.
+- Tested on the client logic: `test_vouchersCannotOverdrawLine`, `testFuzz_lineNeverOverpays`, and `invariant_vouchersNeverOverpay` cover on-chain settlement; agent voucher tests document the separate-device limitation and local outstanding-amount check.
 
 ### Replayed vouchers
 
@@ -118,6 +119,8 @@ We reviewed `QAgentVault` adversarially before adding features, then let the inv
 We considered and dropped a delay on payee changes. Rivals use one because their suppliers register their own wallets. In QAgent only the owner registers payees, and anyone holding the owner key could simply withdraw, so a delay would only look like protection.
 
 ## Post-quantum readiness
+
+QAgent is not quantum-safe today. Optional ML-DSA-65 audit-receipt signing is implemented in the agent but not configured on the public Worker; therefore the live evidence endpoint does not provide a verified ML-DSA-65 seal. QDay-native ML-DSA-87 identity verification and anchoring remain pending activation of network precompiles. These receipt and identity features are distinct from future ML-DSA-65 account support.
 
 QDay is building toward post-quantum accounts: Aevum accounts use ECDSA today, and QDay's docs plan ML-DSA-65 accounts for Aevum testnet in Q2 2027 and mainnet in Q4 2027. QAgent doesn't claim to be quantum-safe now. It is built so the move is small:
 

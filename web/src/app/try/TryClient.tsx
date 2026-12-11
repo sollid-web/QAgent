@@ -472,13 +472,16 @@ function TrickTheAgent() {
                 {!verdict.ok && <p className="faint" style={{ marginTop: 6 }}>vault reason: “{verdict.reason}”</p>}
               </div>
               {verdict.proof && (
-                <div className="revert-proof">
-                  <strong>Historical Solidity revert: <code>{verdict.proof.refusedWith}</code></strong>
-                  <span>
-                    The live <code>check()</code> returns a decision; this mined <code>pay()</code> transaction proves the guard reverts with this exact custom error.
-                  </span>
-                  <a href={txUrl(verdict.proof.tx_hash)} target="_blank" rel="noreferrer">View reverted transaction on Aevum Explorer →</a>
-                </div>
+                <details className="more">
+                  <summary>Historical v4 audit proof</summary>
+                  <div className="revert-proof">
+                    <strong>v4 historical proof: <code>{verdict.proof.refusedWith}</code></strong>
+                    <span>
+                      This is not a transaction against the live v5 vault. The live <code>check()</code> result above is a read-only v5 check; this historical v4 transaction shows the earlier guard behavior.
+                    </span>
+                    <a href={txUrl(verdict.proof.tx_hash)} target="_blank" rel="noreferrer">View historical v4 transaction on Aevum Explorer →</a>
+                  </div>
+                </details>
               )}
               <dl className="kv">
                 <dt>Invoice</dt>

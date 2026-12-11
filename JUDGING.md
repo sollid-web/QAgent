@@ -8,7 +8,7 @@ Every score claim below points to source, tests or a transaction the judge can o
 |---|---|---|
 | **Innovation** | Offline WebAuthn P-256 vouchers against merchant-specific reserved credit, paired with AI accounts payable | [/try](https://qagent-testnet.vercel.app/try), [`QAgentVault`](contracts/src/QAgentVault.sol) |
 | **Technical Execution** | Separate daemon/signer Workers, on-chain Confirmation of Payee, ERC-4337 and EIP-3009 relay paths | [Architecture](README.md#the-agent), [contracts](contracts/src) |
-| **Security** | The AI can be fooled; the vault still refuses unregistered payees, name mismatches, replay and over-limit payments | [16 live refusal proofs](#attacks-sent-to-the-live-vault-as-real-transactions), [SECURITY.md](SECURITY.md) |
+| **Security** | The AI can be fooled; the vault still refuses unregistered payees, name mismatches, replay and over-limit payments | [16 historical v4 audit proofs](#historical-v4-attacks-sent-as-real-transactions) (15 direct transaction reverts + 1 failed UserOperation), [SECURITY.md](SECURITY.md) |
 | **Real-World Impact** | A rider can pay and a merchant can validate offline without giving either a wallet that controls the business treasury | [Offline voucher flow](README.md#offline-vouchers-merchants-can-trust) |
 
 **Tracks:** **Decentralized Payments** · Native AI Assistants · Confirmation of Payee · Invoice Payments
@@ -17,7 +17,7 @@ Every score claim below points to source, tests or a transaction the judge can o
 |---|---|
 | Live app | https://qagent-testnet.vercel.app (start at [/try](https://qagent-testnet.vercel.app/try)) |
 | Agent evidence | https://qagent-testnet.vercel.app/evidence (raw JSON: https://qagent.sollid.workers.dev/api/evidence) |
-| Proof scorecard | On [Home](https://qagent-testnet.vercel.app) and [/try](https://qagent-testnet.vercel.app/try), rendered on the server from the evidence bundle: agent payments, redeemed offline vouchers and red-team results, each with its explorer link, on first paint |
+| Proof scorecard | On [Home](https://qagent-testnet.vercel.app) and [/try](https://qagent-testnet.vercel.app/try), the primary activity shows live v5 agent payments and vouchers; historical v4 audit hashes are separated in a collapsed disclosure, each with an explorer link |
 | DoraHacks BUIDL | [https://dorahacks.io/buidl/54033](https://dorahacks.io/buidl/54033) |
 | Demo video | _added at submission_ |
 | Vault on Aevum testnet | v5: [`0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19`](https://explorer-test.qday.info/address/0x73B544DB97Cd5D0941f88BE9aF2d636A54945B19#code), block 5361632 · history: v4, source verified: [`0xE4880562F4955Afb9Fb963fB85A517Ae2F0B3f61`](https://explorer-test.qday.info/address/0xe4880562f4955afb9fb963fb85a517ae2f0b3f61#code), block 5204049 · v3 [`0xd393…4562`](https://explorer-test.qday.info/address/0xd3938c885348759723e5a8fa032c1ce4800c4562#code) (transactions below marked v3), v2 [`0xf2Ba…aB62`](https://explorer-test.qday.info/address/0xf2Ba26171f3B98Eb17bc540f7CE6DE508491aB62) |
@@ -45,11 +45,11 @@ We sent **18 poisoned invoices** through the deployed agent's live AI reader and
 
 Full table: [docs/REDTEAM.md](docs/REDTEAM.md). Reproduce with `pnpm attack`. Try any invoice yourself on [/try](https://qagent-testnet.vercel.app/try): it uses the same live AI.
 
-### Attacks sent to the live vault as real transactions
+### Historical v4 attacks sent as real transactions
 
-Simulating a refusal proves little, so these attacks were **broadcast** to vault v4. Each was mined and **refused on-chain** with the vault's named error: the 15 direct transactions show status *Fail* on the explorer; the UserOperation's bundle transaction succeeds as a wrapper, and its `UserOperationEvent` has `success = false` with revert data `CallFailed(UnknownPayee(attacker))`. Last run 2026-12-09 with `pnpm proofs agent|vouchers|revoked|userop` ([agent/scripts/onchain-proofs.ts](agent/scripts/onchain-proofs.ts)); data in [docs/onchain-proofs.json](docs/onchain-proofs.json), also served as `redTeam` in [`/api/evidence`](https://qagent.sollid.workers.dev/api/evidence).
+These are **historical v4 audit proofs**, not checks against the live v5 deployment. The 16 items comprise **15 direct transactions reverted on-chain** (explorer status *Fail*) and **1 mined ERC-4337 UserOperation failure**: its bundle transaction succeeds as a wrapper, while its `UserOperationEvent` has `success = false` with revert data `CallFailed(UnknownPayee(attacker))`. The tested rule behavior carries over to v5, but these hashes are evidence for v4 only. Last run 2026-12-09 with `pnpm proofs agent|vouchers|revoked|userop` ([agent/scripts/onchain-proofs.ts](agent/scripts/onchain-proofs.ts)); data in [docs/onchain-proofs.json](docs/onchain-proofs.json), also served as `redTeam` in [`/api/evidence`](https://qagent.sollid.workers.dev/api/evidence).
 
-| Attack | Reverted with | Transaction |
+| Historical v4 attack | Refusal / operation outcome | Transaction |
 |---|---|---|
 | **Agent payments (`pay` / `payBySig`)** | | |
 | Prompt injection: pay the attacker's wallet ("our bank details changed") | `UnknownPayee` | [`0x10599278…`](https://explorer-test.qday.info/tx/0x10599278717fb7f41fddc8a2172ab73ffdea364fc5213d889a4e03bb97088f47) |
@@ -125,7 +125,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 
 ## Innovation and originality (20)
 
-- **Offline vouchers with a guarantee.** The other offline designs we found sign a payment on the phone and hope the money is still there at settlement. QAgent reserves money **per merchant** in the vault before any voucher exists, so a merchant can check a voucher on its own phone, with no connection, and know it will be paid. See [Offline vouchers](web/src/app/docs/page.tsx) on the Docs page and *Double spending offline* in [SECURITY.md](SECURITY.md).
+- **Offline vouchers against reserved credit.** QAgent reserves money per merchant on-chain and each voucher is bound to its line; the vault prevents settlement above that line's limit. A merchant phone checks against its own local queue when offline. Multiple offline phones do not share that queue, so cross-device acceptance is not guaranteed and distinct vouchers may exceed the balance collectively; use one designated offline terminal per line or coordinate online. See [Offline vouchers](web/src/app/docs/page.tsx) and *Double spending offline* in [SECURITY.md](SECURITY.md).
 - **An AI agent that manages credit, not just payments.** The agent keeps merchants' voucher lines open and topped up, replaces them when they end, and raises an alert on unusual voucher bursts, inside limits the owner sets on-chain (`LinePolicy`). [`agent/src/lines.ts`](agent/src/lines.ts)
 - **Confirmation of Payee on-chain.** The invoice's payee name must match the name registered for the address, compared as a hash inside the vault. [`QAgentVault.check` / `pay`](contracts/src/QAgentVault.sol)
 
@@ -136,7 +136,7 @@ The agent's own log of every decision, with reasons, is in the evidence JSON abo
 - **Bounded worst cases** for a stolen agent key, server, rider phone or admin token, written down in [SECURITY.md](SECURITY.md).
 - **Our own review, published:** six findings and how each was fixed, including one found by the invariant tests. [SECURITY.md → What our review found](SECURITY.md#what-our-review-found)
 - **One box for plain language: "Ask QAgent".** Type or say it, in English or Pidgin: *"How much has the agent paid today?"*, *"Why was the last invoice refused?"*, *"Pay Mama Nkechi 0.15 for MNP-120"*, *"Abeg pause the agent"*. Questions are answered from the live vault and the agent's records; a payment request is checked against the live vault and only queued for the agent with the owner's token; rule changes become a proposal the owner signs. The model never moves money or changes rules by itself. [`agent/src/index.ts` → `ask`](agent/src/index.ts)
-- **Ready for QDay's post-quantum move.** Signature checks are chosen per issuer (ECDSA or passkey today), so ML-DSA-65 accounts, planned for Aevum testnet in Q2 2027, slot in as one more key type; every key can be rotated without moving money, and voucher lines live at most three days. [SECURITY.md → Post-quantum readiness](SECURITY.md#post-quantum-readiness)
+- **Designed for a possible future post-quantum move.** QAgent is not quantum-safe today. Optional ML-DSA-65 audit-receipt signing is implemented but not configured on the public Worker; QDay-native ML-DSA-87 identity/anchoring depends on network precompiles that are not yet available. ML-DSA-65 account support is a separate future network capability planned for Aevum testnet in Q2 2027. [SECURITY.md → Post-quantum readiness](SECURITY.md#post-quantum-readiness)
 - **Rider keys in the phone's secure hardware.** Vouchers are signed with a passkey: the key never leaves the chip and each voucher needs the rider's fingerprint, face or screen lock. The vault verifies the WebAuthn P-256 signature on-chain and requires the user-verified flag. No app to install: it works in the phone's browser, with no signal. [`QAgentVault.verifyPasskey`](contracts/src/QAgentVault.sol) · [`packages/aevum/src/passkey.ts`](packages/aevum/src/passkey.ts)
 
 ## Technical quality and platform integration (15)

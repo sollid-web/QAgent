@@ -52,10 +52,11 @@ export function EvidenceClient({ initial, at }: { initial: Evidence | null; at?:
     },
   });
   const e = q.data;
-  const paid = e?.invoices.filter((i) => i.status === "paid") ?? [];
-  const refused = e?.invoices.filter((i) => i.status === "blocked" || i.status === "rejected") ?? [];
+  const isLiveV5 = e?.vault.vault?.toLowerCase() === "0x73b544db97cd5d0941f88be9af2d636a54945b19";
+  const paid = isLiveV5 ? e.invoices.filter((i) => i.status === "paid") : [];
+  const refused = isLiveV5 ? e.invoices.filter((i) => i.status === "blocked" || i.status === "rejected") : [];
   const paidTotal = paid.reduce((s, i) => s + Number(i.amount), 0);
-  const vouchersTotal = e?.voucherRedemptions.reduce((s, r) => s + Number(r.amount), 0) ?? 0;
+  const vouchersTotal = isLiveV5 ? e.voucherRedemptions.reduce((s, r) => s + Number(r.amount), 0) : 0;
 
   return (
     <main className="shell">
@@ -69,7 +70,8 @@ export function EvidenceClient({ initial, at }: { initial: Evidence | null; at?:
       {!agentUrl && <ErrorNote error="This copy of the app isn't connected to an agent, so there's no evidence to show. The vault's own record is on Activity." />}
       {q.isLoading && <p className="faint">Loading the evidence…</p>}
       {q.isError && <ErrorNote error="The agent isn't answering right now, so the evidence can't be loaded. Refresh in a minute; the vault's own record is on Activity." />}
-      {e && (
+      {e && !isLiveV5 && <ErrorNote error="The connected agent evidence is not for the live QAgentVault v5 deployment, so historical balances and transactions are hidden." />}
+      {e && isLiveV5 && (
         <>
           <section className="stats" aria-label="Summary">
             <div className="stat">
