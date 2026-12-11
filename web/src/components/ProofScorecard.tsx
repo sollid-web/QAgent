@@ -106,9 +106,9 @@ export function ProofScorecard({ initial, at }: { initial: Evidence | null; at?:
           <div className="value num">{e && isLiveV5 ? vouchers.length : e ? "—" : "…"}</div>
         </div>
         <div className="stat">
-          <div className="label">Attacks on the live AI</div>
+          <div className="label">When the AI was fooled</div>
           <div className="value num">
-            {AI_REDTEAM.attacks} <small>{AI_REDTEAM.fooled} fooled the AI</small>
+            {AI_REDTEAM.refused}/{AI_REDTEAM.fooled} <small>refused by the vault, 0 paid</small>
           </div>
         </div>
         <div className="stat">
