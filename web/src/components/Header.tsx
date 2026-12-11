@@ -135,6 +135,22 @@ export function Header() {
           </div>
         </div>
       </header>
+      <nav className="desktop-sidebar" aria-label="Workspace">
+        <div className="sidebar-brand">
+          <span className="brand-mark" aria-hidden="true" />
+          <span>Workspace</span>
+        </div>
+        {links.map((l) => {
+          const active = l.href === "/" ? pathname === "/" : pathname.startsWith(l.href);
+          return (
+            <Link key={l.href} href={l.href} aria-current={active ? "page" : undefined}>
+              <span className="sidebar-indicator" aria-hidden="true" />
+              {l.label}
+            </Link>
+          );
+        })}
+        <div className="sidebar-foot">QDAY AEVUM · TESTNET</div>
+      </nav>
       <TabBar />
       {switchingTo && (
         <div className="banner info" role="status">
