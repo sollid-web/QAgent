@@ -15,7 +15,7 @@
 ## Why QAgent Stands Apart
 
 | Capability | Standard AI Wallet Wrappers | QAgent |
-|---|---|---|
+|---|---|---
 | **Offline Capability** | Commonly depends on a live wallet/RPC for each payment | Passkey vouchers sign and validate locally against a merchant-specific, pre-funded credit line |
 | **Prompt-Injection Defense** | Often relies on the model or off-chain spend policy to choose the payee | The AI can be fooled; the signer is constrained and the vault checks payee, name, caps, approvals and pause state on-chain |
 | **Key Isolation** | Agent/backend key may control the wallet directly | Separate daemon and signer Workers; the signer is limited to vault calls and the vault holds the funds |
